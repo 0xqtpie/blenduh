@@ -1,0 +1,1620 @@
+"""blendy.materials — Tool 3: calibrated OpenPBR materials, lighting rigs, backdrops,
+compositor post and material / lighting audits (verified on Blender 5.3.1).
+
+* ``MATERIAL_PRESETS`` — 21 measured, linear Rec.709 Principled BSDF presets
+  (``physicallybased.info`` conductor F0 + F82 edge tint, opaque dielectric albedo kept in
+  ``0.02-0.85``). Roughness is ALWAYS driven by metre-scaled procedural breakup (via
+  ``blendy.textures`` when available, else an inline two-octave noise network), so no
+  preset ships as flat CG plastic.
+* ``material`` / ``create_material`` — build or rebuild in place (no ``.001``), assign to
+  one object or many.
+* ``light_rig`` — 7 empirically calibrated rigs (studio softbox, dramatic rim, window,
+  three ``MULTIPLE_SCATTERING`` skies, night practical) that scale with the subject.
+* ``backdrop`` — seamless cyclorama sweep or thick beveled slabs with their top at z = 0.
+* ``compositor_post`` — zero-warning ``scene.compositor_effects`` bloom / dispersion /
+  vignette / grade stack.
+* ``audit_materials`` / ``audit_lighting`` — shared verdict contract.
+* ``render_calibration_sheet`` — shaderball grid for CI / preset verification.
+
+5.3.1 rules honoured here: never ``sky_type='NISHITA'`` or ``.dust_density``; light linking
+lives on the light *object* (``obj.light_linking``); native ``use_temperature`` /
+``temperature``; ``use_nodes`` is never touched; every light gets a non-zero size.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import tempfile
+import time
+
+import warnings
+
+import numpy as np
+
+# np.median lazily imports numpy.ma, whose import calls numpy.finfo. Blender runs with
+# flush-to-zero enabled, so finfo emits a spurious "smallest subnormal ... is zero"
+# UserWarning. Import it once here with only that message silenced.
+with warnings.catch_warnings():
+    warnings.filterwarnings("ignore", message="The value of the smallest subnormal",
+                            category=UserWarning)
+    import numpy.ma  # noqa: F401
+
+from . import _compat as C
+
+try:
+    import bpy
+    from mathutils import Vector
+except ImportError:  # pragma: no cover - only outside Blender
+    bpy = None
+    Vector = None
+
+__all__ = [
+    "MATERIAL_PRESETS", "LIGHT_RIG_PRESETS", "BACKDROP_KINDS",
+    "create_material", "material", "light_rig", "backdrop", "compositor_post",
+    "audit_materials", "audit_lighting", "render_calibration_sheet",
+]
+
+# ---------------------------------------------------------------------------
+# 1. Calibrated OpenPBR preset library (linear Rec.709)
+# ---------------------------------------------------------------------------
+# Each preset:
+#   cls             metal | dielectric | glass | emissive
+#   props           node enums applied BEFORE sockets (subsurface_method unlocks sockets)
+#   inputs          Principled BSDF socket defaults (exact 5.3.1 names)
+#   roughness_range (min, max) the procedural breakup maps onto
+#   pattern         blendy.textures.build_pbr_pattern() pattern name (or None)
+#   bump            inline micro-bump strength (0 = none)
+#   tangent         True -> radial ShaderNodeTangent for anisotropic brushing
+#   scale_m         default feature size in metres for the procedural breakup
+
+_MG = {"distribution": "MULTI_GGX"}
+
+MATERIAL_PRESETS: dict[str, dict] = {
+    "anodized_aluminum": {
+        "cls": "metal", "props": _MG, "pattern": "anodized_grain", "scale_m": 0.05,
+        "inputs": {"Base Color": (0.360, 0.390, 0.430), "Metallic": 1.0, "Roughness": 0.28,
+                   "Specular Tint": (0.910, 0.936, 0.959), "Anisotropic": 0.25,
+                   "Coat Weight": 0.15, "Coat Roughness": 0.25, "Coat IOR": 1.60},
+        "roughness_range": (0.22, 0.36), "bump": 0.015, "tangent": True,
+    },
+    "brushed_steel": {
+        "cls": "metal", "props": _MG, "pattern": "brushed_metal", "scale_m": 0.04,
+        "inputs": {"Base Color": (0.669, 0.639, 0.598), "Metallic": 1.0, "Roughness": 0.24,
+                   "Specular Tint": (0.789, 0.823, 0.870), "Anisotropic": 0.72},
+        "roughness_range": (0.18, 0.32), "bump": 0.01, "tangent": True,
+    },
+    "aged_brass": {
+        "cls": "metal", "props": _MG, "pattern": None, "scale_m": 0.06,
+        "inputs": {"Base Color": (0.760, 0.610, 0.310), "Metallic": 1.0, "Roughness": 0.34,
+                   "Specular Tint": (0.952, 0.979, 1.000), "Anisotropic": 0.30},
+        "roughness_range": (0.24, 0.48), "bump": 0.02, "tangent": True,
+    },
+    "brushed_copper": {
+        "cls": "metal", "props": _MG, "pattern": "brushed_metal", "scale_m": 0.04,
+        "inputs": {"Base Color": (0.932, 0.623, 0.522), "Metallic": 1.0, "Roughness": 0.24,
+                   "Specular Tint": (0.982, 0.947, 0.945), "Anisotropic": 0.70},
+        "roughness_range": (0.18, 0.32), "bump": 0.01, "tangent": True,
+    },
+    "mirror_chrome": {
+        "cls": "metal", "props": _MG, "pattern": None, "scale_m": 0.08,
+        "inputs": {"Base Color": (0.654, 0.685, 0.701), "Metallic": 1.0, "Roughness": 0.03,
+                   "Specular Tint": (0.688, 0.728, 0.798)},
+        "roughness_range": (0.015, 0.05), "bump": 0.0,
+    },
+    "painted_metal": {  # semi-gloss enamel over steel: a coated dielectric, NOT 0.5 metallic
+        "cls": "dielectric", "props": _MG, "pattern": None, "scale_m": 0.08,
+        "inputs": {"Base Color": (0.100, 0.170, 0.260), "Metallic": 0.0, "Roughness": 0.36,
+                   "IOR": 1.50, "Coat Weight": 0.35, "Coat Roughness": 0.18, "Coat IOR": 1.50},
+        "roughness_range": (0.28, 0.46), "bump": 0.01,
+    },
+    "glazed_ceramic": {
+        "cls": "dielectric", "props": _MG, "pattern": "ceramic_glaze", "scale_m": 0.08,
+        "inputs": {"Base Color": (0.725, 0.718, 0.695), "Metallic": 0.0, "Roughness": 0.38,
+                   "IOR": 1.50, "Diffuse Roughness": 0.20, "Coat Weight": 1.0,
+                   "Coat Roughness": 0.06, "Coat IOR": 1.52},
+        "roughness_range": (0.32, 0.45), "bump": 0.0,
+    },
+    "matte_plaster": {
+        "cls": "dielectric", "props": _MG, "pattern": None, "scale_m": 0.10,
+        "inputs": {"Base Color": (0.760, 0.742, 0.708), "Metallic": 0.0, "Roughness": 0.88,
+                   "IOR": 1.50, "Diffuse Roughness": 0.75, "Specular IOR Level": 0.35,
+                   "Sheen Weight": 0.12, "Sheen Roughness": 0.80, "Sheen Tint": (0.85, 0.84, 0.82)},
+        "roughness_range": (0.82, 0.94), "bump": 0.04,
+    },
+    "concrete": {
+        "cls": "dielectric", "props": _MG, "pattern": "concrete", "scale_m": 0.12,
+        "inputs": {"Base Color": (0.460, 0.450, 0.430), "Metallic": 0.0, "Roughness": 0.82,
+                   "IOR": 1.52, "Diffuse Roughness": 0.60, "Specular IOR Level": 0.40},
+        "roughness_range": (0.70, 0.92), "bump": 0.08,
+    },
+    "weathered_stone": {
+        "cls": "dielectric", "props": _MG, "pattern": "weathered_stone", "scale_m": 0.15,
+        "inputs": {"Base Color": (0.360, 0.330, 0.290), "Metallic": 0.0, "Roughness": 0.72,
+                   "IOR": 1.52, "Diffuse Roughness": 0.55, "Specular IOR Level": 0.45},
+        "roughness_range": (0.58, 0.88), "bump": 0.10,
+    },
+    "walnut_wood": {
+        "cls": "dielectric", "props": _MG, "pattern": "wood_grain", "scale_m": 0.08,
+        "inputs": {"Base Color": (0.135, 0.072, 0.038), "Metallic": 0.0, "Roughness": 0.48,
+                   "IOR": 1.50, "Diffuse Roughness": 0.25, "Coat Weight": 0.75,
+                   "Coat Roughness": 0.14, "Coat IOR": 1.50, "Coat Tint": (1.0, 0.96, 0.88)},
+        "roughness_range": (0.38, 0.62), "bump": 0.02,
+    },
+    "linen_fabric": {
+        "cls": "dielectric", "props": _MG, "pattern": "woven_fabric", "scale_m": 0.01,
+        "inputs": {"Base Color": (0.640, 0.595, 0.525), "Metallic": 0.0, "Roughness": 0.88,
+                   "IOR": 1.48, "Diffuse Roughness": 0.65, "Specular IOR Level": 0.25,
+                   "Sheen Weight": 0.55, "Sheen Roughness": 0.65, "Sheen Tint": (0.94, 0.91, 0.86)},
+        "roughness_range": (0.82, 0.94), "bump": 0.05,
+    },
+    "plastic_matte": {
+        "cls": "dielectric", "props": _MG, "pattern": None, "scale_m": 0.05,
+        "inputs": {"Base Color": (0.180, 0.180, 0.190), "Metallic": 0.0, "Roughness": 0.62,
+                   "IOR": 1.46, "Diffuse Roughness": 0.20, "Specular IOR Level": 0.50},
+        "roughness_range": (0.52, 0.74), "bump": 0.015,
+    },
+    "plastic_gloss": {
+        "cls": "dielectric", "props": _MG, "pattern": None, "scale_m": 0.05,
+        "inputs": {"Base Color": (0.620, 0.080, 0.060), "Metallic": 0.0, "Roughness": 0.12,
+                   "IOR": 1.49, "Specular IOR Level": 0.50},
+        "roughness_range": (0.08, 0.18), "bump": 0.0,
+    },
+    "rubber_matte": {
+        "cls": "dielectric", "props": _MG, "pattern": None, "scale_m": 0.03,
+        "inputs": {"Base Color": (0.032, 0.032, 0.034), "Metallic": 0.0, "Roughness": 0.68,
+                   "IOR": 1.52, "Diffuse Roughness": 0.35, "Specular IOR Level": 0.45,
+                   "Sheen Weight": 0.15, "Sheen Roughness": 0.75, "Sheen Tint": (0.55, 0.55, 0.58)},
+        "roughness_range": (0.58, 0.78), "bump": 0.02,
+    },
+    "rubber_translucent": {  # platinum silicone: random-walk SSS, closed meshes only
+        "cls": "dielectric", "props": {"distribution": "MULTI_GGX", "subsurface_method": "RANDOM_WALK"},
+        "pattern": None, "scale_m": 0.03,
+        "inputs": {"Base Color": (0.520, 0.600, 0.580), "Metallic": 0.0, "Roughness": 0.45,
+                   "IOR": 1.41, "Subsurface Weight": 1.0, "Subsurface Radius": (1.0, 0.80, 0.60),
+                   "Subsurface Scale": 0.012, "Subsurface Anisotropy": 0.20},
+        "roughness_range": (0.36, 0.56), "bump": 0.01,
+    },
+    "obsidian_gloss": {
+        "cls": "dielectric", "props": _MG, "pattern": None, "scale_m": 0.06,
+        "inputs": {"Base Color": (0.028, 0.029, 0.032), "Metallic": 0.0, "Roughness": 0.06,
+                   "IOR": 1.49, "Coat Weight": 0.60, "Coat Roughness": 0.02, "Coat IOR": 1.50},
+        "roughness_range": (0.03, 0.12), "bump": 0.0,
+    },
+    "clear_glass": {
+        "cls": "glass", "props": _MG, "pattern": None, "scale_m": 0.05,
+        "inputs": {"Base Color": (0.984, 0.995, 0.995), "Metallic": 0.0, "Roughness": 0.015,
+                   "IOR": 1.52, "Transmission Weight": 1.0, "Transmission Dispersion Scale": 0.35,
+                   "Transmission Dispersion Abbe Number": 58.6},
+        "roughness_range": (0.005, 0.03), "bump": 0.0,
+    },
+    "frosted_glass": {
+        "cls": "glass", "props": _MG, "pattern": "frosted_glass", "scale_m": 0.02,
+        "inputs": {"Base Color": (0.955, 0.975, 0.975), "Metallic": 0.0, "Roughness": 0.26,
+                   "IOR": 1.52, "Transmission Weight": 1.0},
+        "roughness_range": (0.20, 0.34), "bump": 0.0,
+    },
+    "emissive": {  # glass-enveloped emitter; temp_k / color / strength kwargs
+        "cls": "emissive", "props": _MG, "pattern": None, "scale_m": 0.05,
+        "inputs": {"Base Color": (0.050, 0.045, 0.040), "Metallic": 0.0, "Roughness": 0.18,
+                   "IOR": 1.50, "Coat Weight": 0.80, "Coat Roughness": 0.05},
+        "roughness_range": (0.14, 0.24), "bump": 0.0,
+        "emission": {"temp_k": 3000.0, "strength": 2.5},
+    },
+    "obsidian_magma": {  # dark volcanic glass with emissive blackbody cracks
+        "cls": "emissive", "props": _MG, "pattern": "obsidian_magma", "scale_m": 0.12,
+        "inputs": {"Base Color": (0.030, 0.028, 0.027), "Metallic": 0.0, "Roughness": 0.18,
+                   "IOR": 1.49, "Coat Weight": 0.40, "Coat Roughness": 0.05},
+        "roughness_range": (0.08, 0.40), "bump": 0.05,
+        "emission": {"temp_k": 1400.0, "strength": 6.0, "cracks": True},
+    },
+}
+
+# Internal (not part of the public preset list): neutral backdrop / set paper.
+_BACKDROP_PRESET = {
+    "cls": "dielectric", "props": _MG, "pattern": None, "scale_m": 0.25,
+    "inputs": {"Base Color": (0.40, 0.40, 0.41), "Metallic": 0.0, "Roughness": 0.60,
+               "IOR": 1.50, "Diffuse Roughness": 0.30, "Specular IOR Level": 0.40},
+    "roughness_range": (0.52, 0.70), "bump": 0.0,
+}
+
+_FACTOR_SOCKETS_SKIP = {"IOR", "Coat IOR", "Thin Film IOR", "Emission Strength",
+                        "Transmission Dispersion Abbe Number", "Subsurface Scale",
+                        "Thin Film Thickness"}
+_SPECIAL_KWARGS = {"temp_k", "strength", "roughness_range", "bump", "pattern", "use_textures"}
+
+
+def _lum(rgb) -> float:
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+
+
+def _clamp_albedo(rgba, lo: float = 0.02, hi: float = 0.85):
+    """Scale an opaque-dielectric albedo (hue preserved) into luminance ``[lo, hi]``."""
+    r, g, b = (max(0.0, min(1.0, float(c))) for c in rgba[:3])
+    y = _lum((r, g, b))
+    if y <= 1e-9:
+        return (lo, lo, lo, 1.0)
+    k = 1.0
+    if y < lo:
+        k = lo / y
+    elif y > hi:
+        k = hi / y
+    r, g, b = (min(1.0, c * k) for c in (r, g, b))
+    return (r, g, b, 1.0)
+
+
+def _find_socket(bsdf, name: str):
+    for s in bsdf.inputs:
+        if s.name == name and not s.is_unavailable:
+            return s
+    return None
+
+
+def _socket_lookup(bsdf, key: str):
+    """Resolve a kwarg (``coat_weight`` / ``Coat Weight``) to a Principled input name."""
+    want = key.replace("_", " ").strip().lower()
+    for s in bsdf.inputs:
+        if not s.is_unavailable and s.name.lower() == want and hasattr(s, "default_value"):
+            return s.name
+    return None
+
+
+def _set_input(bsdf, name: str, value):
+    """Set a Principled input with explicit physical clamping (sockets never clamp)."""
+    sock = _find_socket(bsdf, name)
+    if sock is None:
+        return C.set_bsdf_input(bsdf, name, value)  # raises a helpful KeyError
+    if sock.type == "VALUE" and name not in _FACTOR_SOCKETS_SKIP:
+        lo = -1.0 if name == "Anisotropic" else (-0.9 if name == "Subsurface Anisotropy" else 0.0)
+        hi = 0.9 if name == "Subsurface Anisotropy" else 1.0
+        value = max(lo, min(hi, float(value)))
+    elif name in ("IOR", "Coat IOR", "Thin Film IOR"):
+        value = max(1.0, min(4.0, float(value)))
+    elif name == "Emission Strength":
+        value = max(0.0, float(value))
+    elif name == "Subsurface Scale":
+        value = max(1e-5, float(value))
+    return C.set_bsdf_input(bsdf, name, value)
+
+
+def _blackbody_rgb(temp_k: float):
+    """Approximate luminance-normalised blackbody RGB (for viewport colour only)."""
+    table = {1400: (3.2, 0.42, 0.0), 1900: (2.639, 0.614, 0.0), 2700: (1.935, 0.804, 0.192),
+             3200: (1.679, 0.866, 0.326), 4000: (1.414, 0.924, 0.534), 5000: (1.213, 0.961, 0.762),
+             6500: (1.043, 0.984, 1.035), 9000: (0.904, 0.994, 1.343), 12000: (0.826, 0.995, 1.566)}
+    ks = sorted(table)
+    k = min(max(float(temp_k), ks[0]), ks[-1])
+    lo = max(x for x in ks if x <= k)
+    hi = min(x for x in ks if x >= k)
+    t = 0.0 if hi == lo else (k - lo) / (hi - lo)
+    rgb = [a + (b - a) * t for a, b in zip(table[lo], table[hi])]
+    m = max(rgb)
+    return tuple(c / m for c in rgb)
+
+
+# --- inline procedural fallbacks (used when blendy.textures is not available) ---------
+
+def _coords(tree, scale_m: float, loc=(-1200, 0)):
+    tc = tree.nodes.new("ShaderNodeTexCoord")
+    tc.location = loc
+    mp = tree.nodes.new("ShaderNodeMapping")
+    mp.location = (loc[0] + 200, loc[1])
+    inv = 1.0 / max(1e-4, float(scale_m))
+    mp.inputs["Scale"].default_value = (inv, inv, inv)
+    tree.links.new(tc.outputs["Object"], mp.inputs["Vector"])
+    return mp.outputs["Vector"]
+
+
+def _inline_roughness_breakup(mat, bsdf, rmin: float, rmax: float, scale_m: float,
+                              bump: float = 0.0):
+    """Two-octave metre-scaled noise -> Map Range -> Roughness (+ optional micro bump).
+
+    Macro blotches (1x scale_m) + micro grain (9x finer) keep the roughness inside the
+    material's physical ``[rmin, rmax]`` band: never a flat scalar.
+    """
+    tree = mat.node_tree
+    vec = _coords(tree, scale_m)
+    macro = tree.nodes.new("ShaderNodeTexNoise")
+    macro.name = "Blendy_RoughMacro"
+    macro.location = (-700, 150)
+    macro.inputs["Scale"].default_value = 1.0
+    macro.inputs["Detail"].default_value = 6.0
+    macro.inputs["Roughness"].default_value = 0.55
+    micro = tree.nodes.new("ShaderNodeTexNoise")
+    micro.name = "Blendy_RoughMicro"
+    micro.location = (-700, -150)
+    micro.inputs["Scale"].default_value = 9.0
+    micro.inputs["Detail"].default_value = 4.0
+    micro.inputs["Roughness"].default_value = 0.6
+    tree.links.new(vec, macro.inputs["Vector"])
+    tree.links.new(vec, micro.inputs["Vector"])
+    mix = tree.nodes.new("ShaderNodeMath")
+    mix.operation = "MULTIPLY_ADD"
+    mix.location = (-480, 100)
+    tree.links.new(micro.outputs["Fac"], mix.inputs[0])
+    mix.inputs[1].default_value = 0.35
+    blend = tree.nodes.new("ShaderNodeMath")
+    blend.operation = "MULTIPLY"
+    blend.location = (-480, 260)
+    tree.links.new(macro.outputs["Fac"], blend.inputs[0])
+    blend.inputs[1].default_value = 0.65
+    tree.links.new(blend.outputs[0], mix.inputs[2])
+    mr = tree.nodes.new("ShaderNodeMapRange")
+    mr.name = "Blendy_RoughnessRange"
+    mr.location = (-280, 100)
+    mr.clamp = True
+    mr.inputs["From Min"].default_value = 0.30
+    mr.inputs["From Max"].default_value = 0.70
+    mr.inputs["To Min"].default_value = float(rmin)
+    mr.inputs["To Max"].default_value = float(rmax)
+    tree.links.new(mix.outputs[0], mr.inputs["Value"])
+    tree.links.new(mr.outputs["Result"], bsdf.inputs["Roughness"])
+    if bump > 0.0 and not bsdf.inputs["Normal"].is_linked:
+        bp = tree.nodes.new("ShaderNodeBump")
+        bp.name = "Blendy_MicroBump"
+        bp.location = (-280, -200)
+        bp.inputs["Strength"].default_value = float(bump)
+        bp.inputs["Distance"].default_value = 0.0005
+        tree.links.new(micro.outputs["Fac"], bp.inputs["Height"])
+        tree.links.new(bp.outputs["Normal"], bsdf.inputs["Normal"])
+    return mr
+
+
+def _inline_magma_cracks(mat, bsdf, scale_m: float, strength: float, temp_k: float):
+    tree = mat.node_tree
+    vec = _coords(tree, scale_m, loc=(-1200, -500))
+    vor = tree.nodes.new("ShaderNodeTexVoronoi")
+    vor.name = "Blendy_MagmaCracks"
+    vor.feature = "DISTANCE_TO_EDGE"
+    vor.location = (-700, -500)
+    vor.inputs["Scale"].default_value = 1.0
+    tree.links.new(vec, vor.inputs["Vector"])
+    mr = tree.nodes.new("ShaderNodeMapRange")
+    mr.location = (-480, -500)
+    mr.clamp = True
+    mr.interpolation_type = "SMOOTHSTEP"
+    mr.inputs["From Min"].default_value = 0.0
+    mr.inputs["From Max"].default_value = 0.06
+    mr.inputs["To Min"].default_value = float(strength)
+    mr.inputs["To Max"].default_value = 0.0
+    tree.links.new(vor.outputs["Distance"], mr.inputs["Value"])
+    tree.links.new(mr.outputs["Result"], bsdf.inputs["Emission Strength"])
+    bb = tree.nodes.new("ShaderNodeBlackbody")
+    bb.location = (-480, -700)
+    bb.inputs["Temperature"].default_value = float(temp_k)
+    tree.links.new(bb.outputs["Color"], bsdf.inputs["Emission Color"])
+
+
+def _inline_imperfections(mat, bsdf, wear: float, smudge: float, dust: float):
+    """Minimal fallback: smudge widens the roughness band, dust adds a grey sheen,
+    wear polishes the low end. ``blendy.textures.add_imperfections`` does the real thing."""
+    mr = mat.node_tree.nodes.get("Blendy_RoughnessRange")
+    if mr is not None:
+        lo = mr.inputs["To Min"].default_value
+        hi = mr.inputs["To Max"].default_value
+        mr.inputs["To Max"].default_value = min(1.0, hi + 0.25 * smudge)
+        mr.inputs["To Min"].default_value = max(0.0, lo - 0.10 * wear)
+    if dust > 0.0:
+        _set_input(bsdf, "Sheen Weight", min(1.0, _find_socket(bsdf, "Sheen Weight").default_value + 0.4 * dust))
+        _set_input(bsdf, "Sheen Roughness", 0.8)
+        _set_input(bsdf, "Sheen Tint", (0.75, 0.73, 0.70))
+
+
+def _textures_module():
+    """Lazily import the sibling ``blendy.textures`` tool (None if not installed yet)."""
+    try:
+        from . import textures  # noqa: WPS433 - deliberate lazy import
+    except ImportError:
+        return None
+    if not hasattr(textures, "build_pbr_pattern"):
+        return None
+    return textures
+
+
+def _call_tolerant(fn, *args, **kwargs):
+    """Call ``fn``; on a TypeError from an unknown kwarg retry without the optional ones."""
+    try:
+        return fn(*args, **kwargs)
+    except TypeError:
+        if not kwargs:
+            raise
+        return fn(*args)
+
+
+def _build_material(name: str, spec: dict, preset: str, color=None, roughness=None,
+                    wear=0.0, smudge=0.0, dust=0.0, scale_m=None, **overrides):
+    if bpy is None:
+        raise RuntimeError("blendy.materials must run inside Blender.")
+    overrides = dict(overrides)
+    temp_k = overrides.pop("temp_k", None)
+    strength = overrides.pop("strength", None)
+    rrange = overrides.pop("roughness_range", None)
+    bump = float(overrides.pop("bump", spec.get("bump", 0.0)))
+    pattern = overrides.pop("pattern", spec.get("pattern"))
+    use_textures = bool(overrides.pop("use_textures", True))
+    cls = spec["cls"]
+    scale_m = float(scale_m) if scale_m is not None else float(spec.get("scale_m", 0.1))
+
+    mat = bpy.data.materials.get(name)
+    if mat is None:
+        mat = bpy.data.materials.new(name)
+    tree = C.ensure_material_nodes(mat)  # never touches deprecated use_nodes
+    tree.nodes.clear()  # rebuild in place: assignments kept, no .001
+    out = tree.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (300, 0)
+    bsdf = tree.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.location = (0, 0)
+    tree.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    for prop, val in spec.get("props", {}).items():  # enums BEFORE sockets
+        setattr(bsdf, prop, val)
+    for sock_name, val in spec["inputs"].items():
+        _set_input(bsdf, sock_name, val)
+
+    # Base colour override (hex sRGB or linear tuple) + albedo discipline.
+    emission = dict(spec.get("emission") or {})
+    if color is not None:
+        rgba = C.parse_color(color)
+        if cls == "emissive" and not emission.get("cracks"):
+            emission["color"] = rgba
+        else:
+            _set_input(bsdf, "Base Color", rgba)
+    # User overrides: snake_case or exact socket names (coat_weight=..., thin_wall=True).
+    for key, val in overrides.items():
+        sname = _socket_lookup(bsdf, key)
+        if sname is None:
+            valid = sorted(s.name.lower().replace(" ", "_") for s in bsdf.inputs
+                           if not s.is_unavailable and hasattr(s, "default_value"))
+            raise KeyError(f"material({preset!r}): unknown override {key!r}. Valid: "
+                           f"{sorted(_SPECIAL_KWARGS)} + Principled inputs {valid}")
+        _set_input(bsdf, sname, val)
+
+    base = tuple(_find_socket(bsdf, "Base Color").default_value)
+    if cls == "metal":
+        base = tuple(max(0.0, min(1.0, c)) for c in base[:3]) + (1.0,)
+    elif cls in ("dielectric", "emissive"):
+        base = _clamp_albedo(base)
+    _set_input(bsdf, "Base Color", base)
+
+    # Roughness band (optionally re-centred on a requested roughness).
+    rmin, rmax = rrange if rrange is not None else spec["roughness_range"]
+    if roughness is not None:
+        half = 0.5 * (rmax - rmin)
+        r = max(0.0, min(1.0, float(roughness)))
+        rmin, rmax = max(0.0, r - half), min(1.0, r + half)
+    _set_input(bsdf, "Roughness", 0.5 * (rmin + rmax))
+
+    # Emission (Blackbody-driven unless an explicit colour was given).
+    if cls == "emissive":
+        t_k = float(temp_k if temp_k is not None else emission.get("temp_k", 3000.0))
+        strg = float(strength if strength is not None else emission.get("strength", 2.5))
+        mat["blendy_temp_k"] = t_k
+        if not emission.get("cracks"):
+            if "color" in emission:
+                _set_input(bsdf, "Emission Color", emission["color"])
+            else:
+                bb = tree.nodes.new("ShaderNodeBlackbody")
+                bb.name = "Blendy_Blackbody"
+                bb.location = (-280, -400)
+                bb.inputs["Temperature"].default_value = t_k
+                tree.links.new(bb.outputs["Color"], bsdf.inputs["Emission Color"])
+            _set_input(bsdf, "Emission Strength", strg)
+        emission["strength"] = strg
+        emission["temp_k"] = t_k
+
+    # Anisotropic brushing direction (radial around local Z: seam-free on turned parts).
+    if spec.get("tangent"):
+        tg = tree.nodes.new("ShaderNodeTangent")
+        tg.location = (-280, -600)
+        tg.direction_type = "RADIAL"
+        tg.axis = "Z"
+        tree.links.new(tg.outputs["Tangent"], bsdf.inputs["Tangent"])
+
+    # Glass safety: EEVEE refraction (never opaque black) + thin-wall handling.
+    if cls == "glass":
+        mat.use_raytrace_refraction = True
+        thin = bool(_find_socket(bsdf, "Thin Wall").default_value)
+        mat.thickness_mode = "SLAB" if thin else "SPHERE"
+
+    # Procedural roughness breakup: blendy.textures when merged, inline network otherwise.
+    tex = _textures_module() if use_textures else None
+    source = "inline"
+    if tex is not None and pattern:
+        _call_tolerant(tex.build_pbr_pattern, mat, pattern, scale_m=scale_m)
+        source = "textures"
+        bsdf = C.get_bsdf(mat)
+    if not bsdf.inputs["Roughness"].is_linked:
+        _inline_roughness_breakup(mat, bsdf, rmin, rmax, scale_m, bump=bump)
+    if cls == "emissive" and emission.get("cracks") and not bsdf.inputs["Emission Strength"].is_linked:
+        _inline_magma_cracks(mat, bsdf, scale_m, emission["strength"], emission["temp_k"])
+
+    wear, smudge, dust = (max(0.0, min(1.0, float(v))) for v in (wear, smudge, dust))
+    imperf = "none"
+    if wear or smudge or dust:
+        if tex is not None and hasattr(tex, "add_imperfections"):
+            tex.add_imperfections(mat, wear=wear, smudge=smudge, dust=dust, scale_m=scale_m)
+            imperf = "textures"
+            bsdf = C.get_bsdf(mat)
+        else:
+            _inline_imperfections(mat, bsdf, wear, smudge, dust)
+            imperf = "inline"
+
+    vb = _find_socket(bsdf, "Base Color").default_value
+    if cls == "emissive":
+        ec = emission.get("color") or _blackbody_rgb(emission["temp_k"]) + (1.0,)
+        mat.diffuse_color = (ec[0], ec[1], ec[2], 1.0)
+    else:
+        mat.diffuse_color = (vb[0], vb[1], vb[2], 1.0)
+    mat.roughness = 0.5 * (rmin + rmax)
+    mat.metallic = 1.0 if cls == "metal" else 0.0
+    mat["blendy_preset"] = preset
+    mat["blendy_class"] = cls
+    mat["blendy_roughness_range"] = (float(rmin), float(rmax))
+    mat["blendy_texture_source"] = source
+    mat["blendy_imperfections"] = imperf
+    return mat
+
+
+def create_material(name: str, preset: str, color=None, roughness=None, wear: float = 0.0,
+                    smudge: float = 0.0, dust: float = 0.0, scale_m=None, **overrides):
+    """Create (or rebuild in place, never ``.001``) a calibrated OpenPBR material.
+
+    ``preset`` in ``MATERIAL_PRESETS``. ``color`` = hex sRGB or linear tuple (opaque
+    dielectric albedo is clamped to luminance 0.02-0.85, metals to F0 <= 1).
+    ``roughness`` re-centres the preset's physical roughness band; roughness is always
+    driven by metre-scaled procedural breakup (``blendy.textures`` if present, else
+    inline noise). ``wear``/``smudge``/``dust`` in 0..1 add imperfections. Overrides:
+    any Principled input as snake_case (``coat_weight=0.5``, ``thin_wall=True``) plus
+    ``temp_k``/``strength`` (emissive), ``roughness_range=(lo, hi)``, ``bump``,
+    ``pattern``, ``use_textures=False``.
+    """
+    key = (preset or "").lower()
+    if key not in MATERIAL_PRESETS:
+        raise KeyError(f"Unknown material preset {preset!r}. Valid: {sorted(MATERIAL_PRESETS)}")
+    return _build_material(name, MATERIAL_PRESETS[key], key, color=color, roughness=roughness,
+                           wear=wear, smudge=smudge, dust=dust, scale_m=scale_m, **overrides)
+
+
+def _assign(obj, mat) -> bool:
+    data = getattr(obj, "data", None)
+    if data is None or not hasattr(data, "materials"):
+        return False
+    if len(data.materials) == 0:
+        data.materials.append(mat)
+    else:
+        data.materials[0] = mat
+    if obj.material_slots:
+        obj.material_slots[0].link = "DATA"
+    return True
+
+
+def material(target, preset: str, name=None, color=None, roughness=None, wear: float = 0.0,
+             smudge: float = 0.0, dust: float = 0.0, scale_m=None, **overrides):
+    """Create a calibrated material and (optionally) assign it.
+
+    ``target``: an Object (assigned to slot 0), a list/tuple of Objects (one shared
+    material assigned to each object's slot 0), or a string (the material name; nothing
+    is assigned). Returns the ``bpy.types.Material``. See ``create_material`` for kwargs.
+    """
+    if isinstance(target, str):
+        return create_material(name or target, preset, color=color, roughness=roughness, wear=wear,
+                               smudge=smudge, dust=dust, scale_m=scale_m, **overrides)
+    objs = list(target) if isinstance(target, (list, tuple)) else [target]
+    objs = [o for o in objs if o is not None]
+    if not objs:
+        raise ValueError("material(): target is an empty list.")
+    if name is None:
+        name = f"{objs[0].name}_{preset}" if len(objs) == 1 else f"{preset}_{objs[0].name}_shared"
+    mat = create_material(name, preset, color=color, roughness=roughness, wear=wear, smudge=smudge,
+                          dust=dust, scale_m=scale_m, **overrides)
+    assigned = [o.name for o in objs if _assign(o, mat)]
+    if not assigned:
+        raise TypeError(f"material(): none of {[o.name for o in objs]} can hold materials.")
+    return mat
+
+
+# ---------------------------------------------------------------------------
+# 2. Lighting rigs
+# ---------------------------------------------------------------------------
+
+LIGHT_RIG_PRESETS = ("softbox_product", "dramatic_rim", "window_light", "daylight_arch",
+                     "golden_hour", "blue_hour", "night_practical")
+
+# Scattering-sky recipes (5.3.1 strength 1.0, calibrated view exposure).
+_SKY_RECIPES = {
+    "daylight_arch": dict(elevation=48.0, air=1.0, aerosol=1.0, ozone=1.0, sun_disc=True,
+                          sun_size=0.545, exposure=-4.3, rot_offset=180.0),
+    "golden_hour": dict(elevation=5.0, air=1.2, aerosol=3.0, ozone=1.0, sun_disc=True,
+                        sun_size=0.8, exposure=-3.0, rot_offset=210.0),
+    "blue_hour": dict(elevation=-3.0, air=1.2, aerosol=1.5, ozone=1.6, sun_disc=False,
+                      sun_size=0.545, exposure=2.0, rot_offset=180.0),
+}
+
+_LIGHT_PREFIX = "BlendyLight_"
+_REF_DIAG = 1.0  # rig numbers are authored for a subject whose bbox diagonal is 1 m
+# Studio gain: the Research-06 softbox watts (key 90 / rim 160 / top 40) were tuned for a
+# high-key 0.18-grey set. Measured in 5.3.1 on a white Lambert ball they give irradiance
+# p50 3.1 / p95 6.8 vs. the calibrated daylight sky's 1.2 / 2.4, which blows 0.75-albedo
+# plaster/concrete to white. -1.5 EV puts the studio key at the daylight reference level
+# (ratios between key/fill/rim/top are unchanged).
+_STUDIO_GAIN = 2.0 ** -1.5
+
+
+def _subject_objects(subject):
+    if subject is None:
+        return list(C.hero_objects())
+    if isinstance(subject, (list, tuple, set)):
+        return [o for o in subject if o is not None]
+    return [subject]
+
+
+def _subject_frame(objs):
+    """Return (center Vector, diag float, lo Vector, hi Vector); 1 m cube fallback."""
+    lo = hi = None
+    if objs:
+        try:
+            lo, hi = C.evaluated_world_bounds(objs)
+        except Exception:
+            lo = hi = None
+    if lo is None:
+        lo, hi = Vector((-0.5, -0.5, 0.0)), Vector((0.5, 0.5, 1.0))
+    diag = max((hi - lo).length, 0.02)
+    return (lo + hi) * 0.5, diag, lo, hi
+
+
+def _remove_rig(prefix: str) -> int:
+    n = 0
+    for ob in [o for o in bpy.data.objects if o.name.startswith(prefix)]:
+        mats = []
+        if ob.type == "MESH":
+            mats = [m for m in ob.data.materials if m is not None]
+        C.remove_if_exists(ob.name, "OBJECT")
+        for m in mats:
+            if m.users == 0:
+                bpy.data.materials.remove(m)
+        n += 1
+    for coll in [c for c in bpy.data.collections if c.name.startswith(prefix)]:
+        bpy.data.collections.remove(coll)
+    for ld in [l for l in bpy.data.lights if l.name.startswith(prefix) and l.users == 0]:
+        bpy.data.lights.remove(ld)
+    return n
+
+
+def _aim(obj, target):
+    obj.rotation_euler = (Vector(target) - obj.location).to_track_quat("-Z", "Y").to_euler()
+
+
+def _add_light(coll, name, kind, location, target, energy, kelvin=None, color=None,
+               size=0.25, size_y=None, shape="RECTANGLE", spread_deg=None, soft=None,
+               sun_angle_deg=None):
+    ld = bpy.data.lights.new(name, kind)
+    ld.energy = float(energy)
+    if kelvin is not None:
+        ld.use_temperature = True  # native 5.x blackbody, luminance-normalised
+        ld.temperature = float(kelvin)
+        ld.color = (1.0, 1.0, 1.0) if color is None else tuple(C.parse_color(color)[:3])
+    else:
+        ld.use_temperature = False
+        ld.color = (1.0, 1.0, 1.0) if color is None else tuple(C.parse_color(color)[:3])
+    # Never a 0-size razor light (5.3.1 defaults shadow_soft_size to 0.0 on every type).
+    soft_r = float(soft) if soft is not None else max(0.02, 0.25 * float(size))
+    C._try_set(ld, "shadow_soft_size", max(0.005, soft_r))
+    if kind == "AREA":
+        ld.shape = shape
+        ld.size = max(0.005, float(size))
+        if shape in ("RECTANGLE", "ELLIPSE"):
+            ld.size_y = max(0.005, float(size_y if size_y is not None else size))
+        if spread_deg is not None:
+            ld.spread = math.radians(max(1.0, min(180.0, float(spread_deg))))
+    elif kind == "SPOT":
+        ld.spot_size = math.radians(55.0)
+        ld.spot_blend = 0.35
+    elif kind == "SUN":
+        ld.angle = math.radians(float(sun_angle_deg if sun_angle_deg is not None else 1.5))
+    ob = bpy.data.objects.new(name, ld)
+    coll.objects.link(ob)
+    ob.location = Vector(location)
+    if target is not None:
+        _aim(ob, target)
+    ob.visible_camera = False  # softboxes stay out of frame but keep glossy reflections
+    return ob
+
+
+def _link_to_subject(light_obj, objs, prefix):
+    """Light linking on the light OBJECT (5.x): this light only illuminates ``objs``."""
+    if not objs:
+        return None
+    cname = f"{prefix}{light_obj.name[len(prefix):]}_Receivers"
+    old = bpy.data.collections.get(cname)
+    if old is not None:
+        bpy.data.collections.remove(old)
+    coll = bpy.data.collections.new(cname)
+    for o in objs:
+        if o.name not in coll.objects:
+            coll.objects.link(o)
+    light_obj.light_linking.receiver_collection = coll
+    for item in coll.collection_objects:
+        item.light_linking.link_state = "INCLUDE"
+    return coll
+
+
+def _negative_fill(coll, name, location, target, size_xy):
+    me = bpy.data.meshes.new(name)
+    hx, hy = 0.5 * size_xy[0], 0.5 * size_xy[1]
+    me.from_pydata([(-hx, -hy, 0), (hx, -hy, 0), (hx, hy, 0), (-hx, hy, 0)], [], [(0, 1, 2, 3)])
+    me.update()
+    ob = bpy.data.objects.new(name, me)
+    coll.objects.link(ob)
+    ob.location = Vector(location)
+    ob.rotation_euler = (Vector(location) - Vector(target)).to_track_quat("Z", "Y").to_euler()
+    m = bpy.data.materials.get(name + "_Mat") or bpy.data.materials.new(name + "_Mat")
+    bsdf = C.get_bsdf(m)
+    C.set_bsdf_input(bsdf, "Base Color", (0.004, 0.004, 0.004, 1.0))
+    C.set_bsdf_input(bsdf, "Roughness", 0.9)
+    me.materials.append(m)
+    ob.visible_camera = False  # invisible to camera, still darkens reflections + bounce
+    ob["blendy_role"] = "backdrop"  # never treated as hero geometry
+    ob["blendy_rig"] = True
+    return ob
+
+
+def _reset_world(scene):
+    world = scene.world
+    if world is None:
+        world = bpy.data.worlds.new("World")
+        scene.world = world
+    tree = C.ensure_world_nodes(world)
+    tree.nodes.clear()
+    out = tree.nodes.new("ShaderNodeOutputWorld")
+    out.location = (600, 0)
+    return world, tree, out
+
+
+def _world_flat(scene, color, strength=1.0):
+    world, tree, out = _reset_world(scene)
+    bg = tree.nodes.new("ShaderNodeBackground")
+    bg.inputs["Color"].default_value = C.parse_color(color)
+    bg.inputs["Strength"].default_value = float(strength)
+    tree.links.new(bg.outputs["Background"], out.inputs["Surface"])
+    world["blendy_world"] = "flat"
+    return world
+
+
+def _world_studio_split(scene, camera_color=(0.012, 0.012, 0.014), light_strength=0.2,
+                        zenith=(0.9, 0.9, 0.92), horizon=(0.35, 0.35, 0.37), floor=(0.04, 0.04, 0.04)):
+    """Camera sees a dark backdrop; lighting + reflections see a soft vertical dome."""
+    world, tree, out = _reset_world(scene)
+    n, link = tree.nodes, tree.links.new
+    tc = n.new("ShaderNodeTexCoord")
+    tc.location = (-1000, 0)
+    sep = n.new("ShaderNodeSeparateXYZ")
+    sep.location = (-800, 0)
+    mr = n.new("ShaderNodeMapRange")
+    mr.location = (-600, 0)
+    mr.inputs["From Min"].default_value = -1.0
+    mr.inputs["From Max"].default_value = 1.0
+    ramp = n.new("ShaderNodeValToRGB")
+    ramp.location = (-400, 0)
+    els = ramp.color_ramp.elements
+    els[0].position, els[0].color = 0.40, (*floor, 1.0)
+    els[1].position, els[1].color = 0.95, (*zenith, 1.0)
+    mid = els.new(0.52)
+    mid.color = (*horizon, 1.0)
+    bg_light = n.new("ShaderNodeBackground")
+    bg_light.name = "Blendy_DomeLight"
+    bg_light.location = (-100, 100)
+    bg_light.inputs["Strength"].default_value = float(light_strength)
+    bg_cam = n.new("ShaderNodeBackground")
+    bg_cam.name = "Blendy_CameraBackdrop"
+    bg_cam.location = (-100, -150)
+    bg_cam.inputs["Color"].default_value = (*camera_color, 1.0)
+    bg_cam.inputs["Strength"].default_value = 1.0
+    lp = n.new("ShaderNodeLightPath")
+    lp.location = (-100, 350)
+    mix = n.new("ShaderNodeMixShader")
+    mix.location = (250, 0)
+    link(tc.outputs["Generated"], sep.inputs[0])
+    link(sep.outputs["Z"], mr.inputs["Value"])
+    link(mr.outputs["Result"], ramp.inputs["Fac"])
+    link(ramp.outputs["Color"], bg_light.inputs["Color"])
+    link(lp.outputs["Is Camera Ray"], mix.inputs["Fac"])
+    link(bg_light.outputs[0], mix.inputs[1])  # Fac=0 -> lighting dome
+    link(bg_cam.outputs[0], mix.inputs[2])    # Fac=1 -> camera backdrop
+    link(mix.outputs[0], out.inputs["Surface"])
+    world["blendy_world"] = "studio_split"
+    return world
+
+
+def _world_sky(scene, elevation, rotation, air, aerosol, ozone, sun_disc, sun_size, strength=1.0):
+    world, tree, out = _reset_world(scene)
+    sky = tree.nodes.new("ShaderNodeTexSky")
+    sky.location = (-300, 0)
+    sky.sky_type = "MULTIPLE_SCATTERING"  # 5.x: never 'NISHITA'
+    sky.sun_elevation = math.radians(float(elevation))
+    sky.sun_rotation = math.radians(float(rotation) % 360.0)
+    sky.altitude = 100.0
+    sky.air_density = float(air)
+    sky.aerosol_density = float(aerosol)  # 5.x name (4.x dust_density is gone)
+    sky.ozone_density = float(ozone)
+    sky.sun_disc = bool(sun_disc)
+    sky.sun_size = math.radians(float(sun_size))
+    sky.sun_intensity = 1.0
+    bg = tree.nodes.new("ShaderNodeBackground")
+    bg.location = (0, 0)
+    bg.inputs["Strength"].default_value = float(strength)
+    tree.links.new(sky.outputs["Color"], bg.inputs["Color"])
+    tree.links.new(bg.outputs["Background"], out.inputs["Surface"])
+    world["blendy_world"] = "sky"
+    return world, sky
+
+
+def _polar(center, k, az_deg, dist, z):
+    """Position at azimuth ``az_deg`` (0 = camera side -Y, +az = camera-left -X)."""
+    a = math.radians(az_deg)
+    return Vector((center.x - math.sin(a) * dist * k, center.y - math.cos(a) * dist * k, center.z + z * k))
+
+
+def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset, coll_name,
+               prefix, options):
+    center, diag, lo, hi = _subject_frame(objs)
+    k = diag / _REF_DIAG
+    w = k * k  # watts scale with subject size squared (irradiance at subject constant)
+    coll = C.ensure_collection(coll_name)
+    removed = _remove_rig(prefix)
+    lights, receivers, sky = [], [], None
+    fill_ratio = 2.0 ** (-float(key_fill_stops))
+    az = float(key_azimuth)
+    P = prefix
+    exposure = 0.0
+    world_kind = None
+
+    if preset == "softbox_product":
+        w = w * _STUDIO_GAIN
+        key = _add_light(coll, P + "Key", "AREA", _polar(center, k, az, 2.97, 1.6), center,
+                         90.0 * w, kelvin=4800, size=1.4 * k, size_y=1.0 * k, spread_deg=75.0)
+        fill = _add_light(coll, P + "Fill", "AREA", _polar(center, k, -(az + 20.0), 3.22, 0.3), center,
+                          90.0 * w * fill_ratio, kelvin=7000, size=2.2 * k, size_y=2.2 * k,
+                          spread_deg=140.0)
+        rim = _add_light(coll, P + "Rim", "AREA", _polar(center, k, -(az + 105.0), 2.72, 1.4), center,
+                         160.0 * w, kelvin=6500, size=0.25 * k, size_y=2.0 * k, spread_deg=35.0)
+        top = _add_light(coll, P + "Top", "AREA", center + Vector((0.0, 0.2 * k, 2.6 * k)), center,
+                         40.0 * w, kelvin=5600, size=2.5 * k, shape="DISK", spread_deg=90.0)
+        flag = _negative_fill(coll, P + "NegFill", _polar(center, k, -(az + 120.0), 2.5, 0.2), center,
+                              (1.6 * k, 2.0 * k))
+        rc = _link_to_subject(rim, objs, P)
+        if rc is not None:
+            receivers.append(rc)
+        lights += [key, fill, rim, top, flag]
+        _world_studio_split(scene, light_strength=float(options.get("dome_strength", 0.2)))
+        world_kind = "studio_split"
+        exposure = 0.0
+
+    elif preset == "dramatic_rim":
+        split = bool(options.get("split", True))
+        rim_a = _add_light(coll, P + "RimCool", "AREA", _polar(center, k, 135.0, 2.55, 1.0), center,
+                           500.0 * w, kelvin=None if split else 6500,
+                           color=(0.10, 0.75, 1.0) if split else None,
+                           size=0.2 * k, size_y=2.2 * k, spread_deg=25.0)
+        rim_b = _add_light(coll, P + "KickerWarm", "AREA", _polar(center, k, -135.0, 2.55, 0.8), center,
+                           450.0 * w, kelvin=2200 if split else 6500,
+                           size=0.2 * k, size_y=2.2 * k, spread_deg=25.0)
+        key = _add_light(coll, P + "Key", "AREA", _polar(center, k, az + 30.0, 2.2, 0.25), center,
+                         15.0 * w, kelvin=4200, size=1.2 * k, size_y=0.8 * k, spread_deg=50.0)
+        for L in (rim_a, rim_b):
+            rc = _link_to_subject(L, objs, P)
+            if rc is not None:
+                receivers.append(rc)
+        lights += [rim_a, rim_b, key]
+        _world_flat(scene, (0.04, 0.042, 0.048), 1.0)
+        world_kind = "flat_dark"
+        exposure = 0.0
+
+    elif preset == "window_light":
+        el = math.radians(25.0)
+        a = math.radians(az)
+        sun_dir = Vector((-math.sin(a) * math.cos(el), -math.cos(a) * math.cos(el), math.sin(el)))
+        sun = _add_light(coll, P + "Sun", "SUN", center + sun_dir * 4.0 * k, center, 2.5,
+                         kelvin=4300, sun_angle_deg=2.0, soft=0.05 * k)
+        window = _add_light(coll, P + "Window", "AREA", _polar(center, k, az + 50.0, 2.6, 0.9), center,
+                            220.0 * w, kelvin=6200, size=2.0 * k, size_y=1.6 * k, spread_deg=120.0)
+        bounce = _add_light(coll, P + "Bounce", "AREA", _polar(center, k, -(az + 60.0), 2.8, 0.2), center,
+                            220.0 * w * fill_ratio, kelvin=7500, size=2.5 * k, size_y=2.0 * k,
+                            spread_deg=160.0)
+        lights += [sun, window, bounce]
+        _world_flat(scene, (0.030, 0.029, 0.027), 1.0)
+        world_kind = "flat_interior"
+        exposure = 0.0
+
+    elif preset in _SKY_RECIPES:
+        r = _SKY_RECIPES[preset]
+        rot = float(options.get("sun_rotation_deg", az + r["rot_offset"]))
+        _, sky = _world_sky(scene, options.get("sun_elevation_deg", r["elevation"]), rot,
+                            r["air"], r["aerosol"], r["ozone"], r["sun_disc"], r["sun_size"])
+        world_kind = "sky"
+        exposure = r["exposure"]
+
+    elif preset == "night_practical":
+        practical = _add_light(coll, P + "Practical", "AREA", _polar(center, k, az + 10.0, 1.3, 0.55),
+                               center, 30.0 * w, kelvin=2700, size=0.35 * k, shape="DISK",
+                               spread_deg=150.0)
+        moon = _add_light(coll, P + "MoonRim", "AREA", _polar(center, k, -(az + 120.0), 2.6, 1.3), center,
+                          120.0 * w, kelvin=9000, size=0.4 * k, size_y=1.8 * k, spread_deg=45.0)
+        rc = _link_to_subject(moon, objs, P)
+        if rc is not None:
+            receivers.append(rc)
+        lights += [practical, moon]
+        _world_flat(scene, (0.020, 0.028, 0.060), 1.0)
+        world_kind = "flat_night"
+        exposure = 0.0
+    else:
+        raise KeyError(f"Unknown light rig {preset!r}. Valid: {list(LIGHT_RIG_PRESETS)}")
+
+    scene.view_settings.exposure = float(exposure) + float(exposure_offset)
+    scene["blendy_light_rig"] = preset
+    return {
+        "preset": preset,
+        "lights": lights,
+        "light_names": [o.name for o in lights],
+        "world": scene.world,
+        "world_kind": world_kind,
+        "sky": sky,
+        "exposure": scene.view_settings.exposure,
+        "subject": [o.name for o in objs],
+        "subject_bounds": (tuple(lo), tuple(hi)),
+        "center": tuple(center),
+        "scale": k,
+        "receivers": receivers,
+        "removed_previous": removed,
+        "collection": coll.name,
+    }
+
+
+def light_rig(preset: str, subject=None, key_azimuth: float = 40.0, key_fill_stops: float = 2.0,
+              exposure_offset: float = 0.0, collection: str = "LIGHTS", **options) -> dict:
+    """Build a physically calibrated lighting rig around ``subject``.
+
+    Presets: ``softbox_product`` (4800 K key, cool fill ``key_fill_stops`` under, hero-linked
+    rim strip, overhead disk, negative-fill flag, split studio world), ``dramatic_rim``
+    (dark studio, linked teal/orange rims + soft raking key; ``split=False`` for neutral),
+    ``window_light`` (warm raking sun + big window softbox + cool bounce), ``daylight_arch``
+    / ``golden_hour`` / ``blue_hour`` (``MULTIPLE_SCATTERING`` sky at 48 / 5 / -3 deg with
+    calibrated exposure -4.3 / -3.0 / +2.0) and ``night_practical`` (deep-blue night +
+    warm practical). Sizes, distances and watts scale from the subject's evaluated bounds
+    (``subject`` may be an object, a list, or None -> ``hero_objects()`` -> 1 m cube).
+    Re-running replaces the previous ``BlendyLight_*`` rig. ``key_azimuth`` is measured
+    from the camera side (-Y) toward camera-left; sky sun rotation follows it.
+    Options: ``sun_rotation_deg``, ``sun_elevation_deg``, ``dome_strength``, ``split``.
+    """
+    key = (preset or "").lower()
+    if key not in LIGHT_RIG_PRESETS:
+        raise KeyError(f"Unknown light rig {preset!r}. Valid: {list(LIGHT_RIG_PRESETS)}")
+    scene = bpy.context.scene
+    prefix = options.pop("_prefix", _LIGHT_PREFIX)
+    objs = _subject_objects(subject)
+    return _build_rig(scene, key, objs, key_azimuth, key_fill_stops, exposure_offset, collection,
+                      prefix, options)
+
+
+# ---------------------------------------------------------------------------
+# 3. Backdrops / set slabs
+# ---------------------------------------------------------------------------
+
+BACKDROP_KINDS = ("sweep", "table", "terrace", "ground")
+_DEFAULT_BACKDROP_COLOR = "#14161a"
+
+
+def _sweep_mesh(name, width, depth, height, radius, back_y, segments=24):
+    import bmesh
+    y0 = back_y - radius
+    # Floor -> quarter-round cove (dense, smooth-shaded: no visible horizon seam) -> wall.
+    prof = [(back_y - depth, 0.0), (y0, 0.0)]
+    for i in range(1, segments + 1):
+        a = -math.pi / 2 + (math.pi / 2) * i / segments
+        prof.append((y0 + radius * math.cos(a), radius + radius * math.sin(a)))
+    prof.append((back_y, height))
+    bm = bmesh.new()
+    left = [bm.verts.new((-width / 2, y, z)) for y, z in prof]
+    right = [bm.verts.new((width / 2, y, z)) for y, z in prof]
+    # (+X) x (+Y/+Z) winding -> floor normals +Z, wall normals -Y: facing the subject.
+    for i in range(len(prof) - 1):
+        bm.faces.new((left[i], right[i], right[i + 1], left[i + 1]))
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    return me
+
+
+def _slab_mesh(name, sx, sy, thickness):
+    import bmesh
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    for v in bm.verts:
+        v.co.x *= sx
+        v.co.y *= sy
+        v.co.z = v.co.z * thickness - thickness / 2.0  # top face exactly at local z = 0
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    return me
+
+
+def backdrop(kind: str = "sweep", color=_DEFAULT_BACKDROP_COLOR, size=None, subject=None,
+             material_preset=None, collection: str = "SET", name=None):
+    """Create a studio backdrop / set slab sized around ``subject`` (idempotent by name).
+
+    ``"sweep"``: seamless cyclorama (floor -> dense quarter-round cove -> wall, smooth
+    shaded, solidified) with the floor at z = 0. ``"table"`` / ``"terrace"`` /
+    ``"ground"``: thick beveled slabs whose top rests exactly at z = 0 (never a
+    zero-thickness plane). ``size`` = width in metres (or ``(w, d, h)`` for the sweep).
+    ``material_preset`` (any ``MATERIAL_PRESETS`` key) else a neutral roughness-varied
+    paper/set material tinted ``color`` (albedo clamped to >= 0.02).
+    """
+    kind = (kind or "").lower()
+    if kind not in BACKDROP_KINDS:
+        raise KeyError(f"Unknown backdrop kind {kind!r}. Valid: {list(BACKDROP_KINDS)}")
+    objs = _subject_objects(subject)
+    center, diag, lo, hi = _subject_frame(objs)
+    s = max(diag, 0.2)
+    name = name or f"Backdrop_{kind.capitalize()}"
+    C.remove_if_exists(name, "OBJECT")
+    C.remove_if_exists(name, "MESH")
+
+    dims = None
+    if kind == "sweep":
+        if isinstance(size, (list, tuple)):
+            width, depth, height = (float(v) for v in size)
+        else:
+            width = float(size) if size is not None else 8.0 * s
+            depth, height = 0.75 * width, 0.5 * width
+        radius = min(0.19 * width, 0.9 * height, 0.6 * depth)
+        back_y = center.y + 0.375 * depth
+        me = _sweep_mesh(name, width, depth, height, radius, back_y)
+        ob = bpy.data.objects.new(name, me)
+        sol = ob.modifiers.new("Thickness", "SOLIDIFY")
+        sol.thickness = 0.01 * width
+        sol.offset = -1.0  # grow away from the subject side
+        sol.use_even_offset = True
+        ob.location = (center.x, 0.0, 0.0)
+        dims = (width, depth, height)
+    else:
+        footprint = max(hi.x - lo.x, hi.y - lo.y, 0.1)
+        if kind == "table":
+            w_default, thick = max(3.0 * footprint, 0.6), max(0.03, 0.04 * s)
+            aspect = 0.6
+        elif kind == "terrace":
+            w_default, thick = max(8.0 * footprint, 4.0), max(0.12, 0.08 * s)
+            aspect = 0.8
+        else:  # ground
+            w_default, thick = max(30.0 * footprint, 20.0), 0.10
+            aspect = 1.0
+        width = float(size if size is not None and not isinstance(size, (list, tuple)) else w_default)
+        if isinstance(size, (list, tuple)):
+            width, depth = float(size[0]), float(size[1])
+            thick = float(size[2]) if len(size) > 2 else thick
+        else:
+            depth = width * aspect
+        me = _slab_mesh(name, width, depth, thick)
+        ob = bpy.data.objects.new(name, me)
+        bev = ob.modifiers.new("Bevel", "BEVEL")
+        bev.width = min(0.25 * thick, 0.02 * width)
+        bev.segments = 3
+        bev.limit_method = "ANGLE"
+        bev.harden_normals = False
+        C._try_set(bev, "face_strength_mode", "FSTR_AFFECTED")
+        ob.location = (center.x, center.y, 0.0)
+        dims = (width, depth, thick)
+
+    C.link_to_collection(ob, collection)
+    if kind == "sweep":
+        C.set_smooth_shading(ob)
+    else:
+        C.set_smooth_shading(ob, auto_smooth_angle_deg=30.0, weighted_normals=True)
+    ob["blendy_role"] = "backdrop"
+    ob["blendy_backdrop"] = kind
+
+    mat_name = f"{name}_Mat"
+    if material_preset:
+        kw = {} if color == _DEFAULT_BACKDROP_COLOR else {"color": color}
+        mat = create_material(mat_name, material_preset, scale_m=None, **kw)
+    else:
+        mat = _build_material(mat_name, _BACKDROP_PRESET, "backdrop", color=color,
+                              scale_m=0.25 * s)
+    ob.data.materials.clear()
+    ob.data.materials.append(mat)
+    ob["blendy_dims"] = dims
+    return ob
+
+
+# ---------------------------------------------------------------------------
+# 4. Compositor post (zero-warning scene.compositor_effects)
+# ---------------------------------------------------------------------------
+
+def compositor_post(scene=None, bloom: float = 0.10, bloom_threshold: float = 1.0,
+                    dispersion: float = 0.002, vignette: float = 0.12, contrast: float = 0.0,
+                    warm_highlights: bool = False) -> dict:
+    """Build the ``BlendyPost`` compositor effect (Blender 5.3 ``compositor_effects``).
+
+    Chain: Glare ``Bloom`` (Quality High, threshold ``bloom_threshold`` so diffuse whites
+    never bloom, Strength ``bloom``; skipped at 0) -> Lens Distortion ``Radial`` with
+    ``Dispersion`` and ``Fit=True`` (skipped at 0) -> optional filmlike S-curve
+    (``contrast`` in -1..1) -> optional warm-highlight / cool-shadow Lift/Gamma/Gain ->
+    resolution-independent ImageCoordinates vignette (``vignette`` = corner darkening).
+    Re-running replaces the effect (idempotent). Returns ``{tree, nodes, chain}``.
+    """
+    scene = C._scene(scene)
+    tree, gin, gout = C.get_or_create_compositor_tree(scene, "BlendyPost")
+    nodes, links = tree.nodes, tree.links
+    for l in list(links):
+        links.remove(l)
+    curr = gin.outputs["Image"]
+    x = -150
+    made, chain = {}, []
+
+    bloom = max(0.0, min(1.0, float(bloom)))
+    if bloom > 0.0:
+        g = nodes.new("CompositorNodeGlare")
+        g.location = (x, 0)
+        C.socket_by_id(g, "Type").default_value = "Bloom"
+        C.socket_by_id(g, "Quality").default_value = "High"
+        C.socket_by_id(g, "Highlights Threshold").default_value = max(0.5, float(bloom_threshold))
+        C.socket_by_id(g, "Highlights Smoothness").default_value = 0.25
+        C.socket_by_id(g, "Clamp Highlights").default_value = True
+        C.socket_by_id(g, "Maximum Highlights").default_value = 12.0
+        C.socket_by_id(g, "Strength").default_value = bloom
+        C.socket_by_id(g, "Size").default_value = 0.65
+        links.new(curr, C.socket_by_id(g, "Image"))
+        curr = C.socket_by_id(g, "Image", is_output=True)
+        made["glare"] = g
+        chain.append("bloom")
+        x += 220
+
+    dispersion = max(0.0, min(0.01, float(dispersion)))  # > 0.01 screams 2015 CGI
+    if dispersion > 0.0:
+        ld = nodes.new("CompositorNodeLensdist")
+        ld.location = (x, 0)
+        C.socket_by_id(ld, "Type").default_value = "Radial"
+        C.socket_by_id(ld, "Distortion").default_value = 0.0
+        C.socket_by_id(ld, "Dispersion").default_value = dispersion
+        C.socket_by_id(ld, "Jitter").default_value = False
+        C.socket_by_id(ld, "Fit").default_value = True
+        links.new(curr, C.socket_by_id(ld, "Image"))
+        curr = C.socket_by_id(ld, "Image", is_output=True)
+        made["lensdist"] = ld
+        chain.append("dispersion")
+        x += 220
+
+    contrast = max(-1.0, min(1.0, float(contrast)))
+    if abs(contrast) > 1e-6:
+        cr = nodes.new("CompositorNodeCurveRGB")
+        cr.location = (x, 0)
+        cr.mapping.tone = "FILMLIKE"
+        comb = cr.mapping.curves[3]
+        d = 0.06 * contrast
+        comb.points.new(0.25, 0.25 - d)
+        comb.points.new(0.75, 0.75 + d)
+        cr.mapping.update()
+        links.new(curr, C.socket_by_id(cr, "Image"))
+        curr = C.socket_by_id(cr, "Image", is_output=True)
+        made["curve"] = cr
+        chain.append("contrast")
+        x += 240
+
+    if warm_highlights:
+        cb = nodes.new("CompositorNodeColorBalance")
+        cb.location = (x, 0)
+        C.socket_by_id(cb, "Type").default_value = "Lift/Gamma/Gain"
+        C.socket_by_id(cb, "Fac").default_value = 1.0
+        C.socket_by_id(cb, "Color Lift").default_value = (0.985, 0.995, 1.02, 1.0)   # cool shadows
+        C.socket_by_id(cb, "Color Gain").default_value = (1.025, 1.005, 0.975, 1.0)  # warm highlights
+        links.new(curr, C.socket_by_id(cb, "Image"))
+        curr = C.socket_by_id(cb, "Image", is_output=True)
+        made["color_balance"] = cb
+        chain.append("warm_highlights")
+        x += 240
+
+    vignette = max(0.0, min(0.6, float(vignette)))
+    if vignette > 0.0:
+        ic = nodes.new("CompositorNodeImageCoordinates")
+        ic.location = (x, -300)
+        links.new(curr, ic.inputs["Image"])
+        sub = nodes.new("ShaderNodeVectorMath")
+        sub.operation = "SUBTRACT"
+        sub.location = (x + 180, -300)
+        sub.inputs[1].default_value = (0.5, 0.5, 0.0)
+        links.new(ic.outputs["Normalized"], sub.inputs[0])
+        vlen = nodes.new("ShaderNodeVectorMath")
+        vlen.operation = "LENGTH"
+        vlen.location = (x + 360, -300)
+        links.new(sub.outputs["Vector"], vlen.inputs[0])
+        vmr = nodes.new("ShaderNodeMapRange")
+        vmr.interpolation_type = "SMOOTHSTEP"
+        vmr.clamp = True
+        vmr.location = (x + 540, -300)
+        vmr.inputs["From Min"].default_value = 0.35
+        vmr.inputs["From Max"].default_value = 0.78
+        vmr.inputs["To Min"].default_value = 1.0
+        vmr.inputs["To Max"].default_value = 1.0 - vignette
+        links.new(vlen.outputs["Value"], vmr.inputs["Value"])
+        vmix = C.new_mix_node(tree, data_type="RGBA", blend_type="MULTIPLY", factor=1.0,
+                              location=(x + 720, 0))
+        links.new(curr, C.mix_socket(vmix, "A_Color"))
+        links.new(vmr.outputs["Result"], C.mix_socket(vmix, "B_Color"))
+        curr = C.mix_socket(vmix, "Result_Color")
+        made["vignette"] = vmix
+        chain.append("vignette")
+        x += 900
+
+    gout.location = (x + 100, 0)
+    links.new(curr, gout.inputs["Image"])
+    scene.render.use_compositing = True
+    return {"tree": tree, "nodes": made, "chain": chain, "effect": "BlendyPost"}
+
+
+# ---------------------------------------------------------------------------
+# 5. Audits
+# ---------------------------------------------------------------------------
+
+def _principled_of(mat):
+    """The Principled BSDF feeding the output (read-only: never creates nodes)."""
+    tree = mat.node_tree
+    if tree is None:
+        return None
+    outs = [n for n in tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial"]
+    out = next((n for n in outs if n.is_active_output), outs[0] if outs else None)
+    if out is not None and out.inputs["Surface"].is_linked:
+        src = out.inputs["Surface"].links[0].from_node
+        if src.bl_idname == "ShaderNodeBsdfPrincipled":
+            return src
+    return next((n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"), None)
+
+
+def _sock_val(bsdf, name, default=0.0):
+    s = _find_socket(bsdf, name)
+    if s is None:
+        return default, False
+    v = s.default_value
+    try:
+        v = tuple(v)
+    except TypeError:
+        pass
+    return v, s.is_linked
+
+
+def _open_or_flat(obj) -> dict:
+    """Evaluated mesh: boundary-edge count + min bbox extent (zero-thickness check)."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    ob = obj.evaluated_get(dg)
+    me = ob.to_mesh()
+    try:
+        ne = len(me.edges)
+        nl = len(me.loops)
+        boundary = 0
+        if ne and nl:
+            ei = np.empty(nl, dtype=np.int64)
+            me.loops.foreach_get("edge_index", ei)
+            boundary = int((np.bincount(ei, minlength=ne) == 1).sum())
+        n = len(me.vertices)
+        extent = 0.0
+        if n:
+            co = np.empty(n * 3)
+            me.vertices.foreach_get("co", co)
+            co = co.reshape(n, 3) * np.array(obj.matrix_world.to_scale())
+            extent = float((co.max(0) - co.min(0)).min())
+    finally:
+        ob.to_mesh_clear()
+    return {"boundary_edges": boundary, "min_extent": extent}
+
+
+def audit_materials(targets=None) -> dict:
+    """Per-material verdict for the visible hero objects (default ``hero_objects()``).
+
+    FAIL ``MAT_MISSING`` (hero mesh without material), ``MAT_ILLEGAL_ALBEDO`` (opaque
+    dielectric Base Color luminance > 0.88 or < 0.012), ``MAT_MID_METALLIC`` (unlinked
+    0.1 < Metallic < 0.9), ``MAT_ZERO_THICK_GLASS`` (Transmission > 0.3 on an open /
+    zero-thickness mesh without Thin Wall). WARN ``MAT_FLAT_ROUGHNESS`` (non-emissive,
+    unlinked constant Roughness in 0.25..0.75: the flat CG plastic trap) and
+    ``MAT_SINGLE_HERO`` (several hero objects sharing one material).
+    """
+    objs = _subject_objects(targets)
+    objs = [o for o in objs if o.type in {"MESH", "CURVE", "SURFACE", "META", "FONT"}
+            and not o.hide_render and o.visible_get()]
+    fails, warns = [], []
+    per_mat, mat_users = {}, {}
+    checked = set()
+    for obj in objs:
+        mats = [s.material for s in obj.material_slots if s.material is not None]
+        if not mats:
+            fails.append({"code": "MAT_MISSING", "object": obj.name, "value": 0, "limit": ">= 1",
+                          "fix": f"B.material(bpy.data.objects[{obj.name!r}], 'plastic_matte')"})
+            continue
+        for mat in mats:
+            mat_users.setdefault(mat.name, []).append(obj.name)
+            bsdf = _principled_of(mat)
+            emissive = False
+            info = {"objects": mat_users[mat.name], "principled": bsdf is not None}
+            if bsdf is not None:
+                es, es_l = _sock_val(bsdf, "Emission Strength", 0.0)
+                ec, ec_l = _sock_val(bsdf, "Emission Color", (0, 0, 0, 1))
+                emissive = es_l or (es > 0.0 and (ec_l or max(ec[:3]) > 0.0))
+                tw, tw_l = _sock_val(bsdf, "Transmission Weight", 0.0)
+                transmissive = tw_l or tw > 0.3
+                thin, thin_l = _sock_val(bsdf, "Thin Wall", False)
+                met, met_l = _sock_val(bsdf, "Metallic", 0.0)
+                rough, rough_l = _sock_val(bsdf, "Roughness", 0.5)
+                base, base_l = _sock_val(bsdf, "Base Color", (0.8, 0.8, 0.8, 1))
+                y = _lum(base) if not base_l else None
+                info.update(emissive=bool(emissive), transmission=float(tw), metallic=float(met),
+                            metallic_linked=met_l, roughness=float(rough), roughness_linked=rough_l,
+                            albedo_lum=y, thin_wall=bool(thin))
+                # zero-thickness glass is per object (same material can be fine elsewhere)
+                if transmissive and not (thin or thin_l):
+                    geo = _open_or_flat(obj) if obj.type == "MESH" else {"boundary_edges": 0, "min_extent": 1.0}
+                    if geo["boundary_edges"] > 0 or geo["min_extent"] < 1e-4:
+                        fails.append({"code": "MAT_ZERO_THICK_GLASS", "object": obj.name,
+                                      "value": geo["boundary_edges"], "limit": "closed + thick or Thin Wall",
+                                      "fix": f"B.material(obj, '{mat.get('blendy_preset', 'clear_glass')}', thin_wall=True) or Solidify"})
+                if mat.name in checked:
+                    continue
+                checked.add(mat.name)
+                if not met_l and 0.1 < met < 0.9:
+                    fails.append({"code": "MAT_MID_METALLIC", "object": mat.name, "value": round(met, 3),
+                                  "limit": "0 or 1", "fix": "Metallic is binary: use 0.0 or 1.0 (or a mask texture)"})
+                opaque_dielectric = (met < 0.5 or met_l) and not transmissive and not emissive
+                if opaque_dielectric and y is not None and (y > 0.88 or y < 0.012):
+                    fails.append({"code": "MAT_ILLEGAL_ALBEDO", "object": mat.name, "value": round(y, 4),
+                                  "limit": "0.012..0.88",
+                                  "fix": "Use real-world albedo 0.02-0.85 (B.material clamps it)"})
+                if not emissive and not rough_l and 0.25 <= rough <= 0.75:
+                    warns.append({"code": "MAT_FLAT_ROUGHNESS", "object": mat.name, "value": round(rough, 3),
+                                  "limit": "textured",
+                                  "fix": "B.material(obj, '<preset>', smudge=0.15) (procedural roughness breakup)"})
+            per_mat[mat.name] = info
+    if len(objs) >= 2 and len(mat_users) == 1:
+        only = next(iter(mat_users))
+        warns.append({"code": "MAT_SINGLE_HERO", "object": only, "value": len(objs), "limit": ">= 2 materials",
+                      "fix": "Give parts contrasting materials (metal vs rubber vs glass)"})
+    stats = {"objects": len(objs), "materials": per_mat, "unique_materials": len(mat_users)}
+    return C.make_verdict(fails, warns, stats)
+
+
+def _world_info(scene) -> dict:
+    """Estimate how much light the world contributes (camera-only branches excluded)."""
+    world = scene.world
+    info = {"kind": "none", "light_lum": 0.0, "sky": False, "sun_elevation_deg": None}
+    if world is None or world.node_tree is None:
+        return info
+    tree = world.node_tree
+    sky = next((n for n in tree.nodes if n.bl_idname == "ShaderNodeTexSky"), None)
+    if sky is not None:
+        info.update(kind="sky", sky=True, light_lum=10.0,
+                    sun_elevation_deg=math.degrees(sky.sun_elevation),
+                    sky_type=sky.sky_type)
+        return info
+    camera_only = set()
+    for mix in (n for n in tree.nodes if n.bl_idname == "ShaderNodeMixShader"):
+        fac = mix.inputs[0]
+        if fac.is_linked and fac.links[0].from_node.bl_idname == "ShaderNodeLightPath" \
+                and fac.links[0].from_socket.name == "Is Camera Ray" and mix.inputs[2].is_linked:
+            camera_only.add(mix.inputs[2].links[0].from_node.name)
+    best = 0.0
+    for bg in (n for n in tree.nodes if n.bl_idname == "ShaderNodeBackground"):
+        if bg.name in camera_only:
+            continue
+        strength = bg.inputs["Strength"].default_value
+        col = bg.inputs["Color"]
+        if col.is_linked:
+            src = col.links[0].from_node
+            if src.bl_idname == "ShaderNodeValToRGB":
+                lum = float(np.mean([_lum(e.color) for e in src.color_ramp.elements]))
+            elif src.bl_idname == "ShaderNodeTexEnvironment":
+                lum = 0.5
+                info["kind"] = "hdri"
+            else:
+                lum = 0.5
+        else:
+            lum = _lum(col.default_value)
+        best = max(best, lum * strength)
+    if info["kind"] == "none":
+        info["kind"] = "background"
+    info["light_lum"] = best
+    return info
+
+
+def audit_lighting(scene=None, subject=None) -> dict:
+    """Lighting verdict: light count vs world, hard 0-size lights, factory 1000 W point,
+    world washout, key/fill ratio and exposure sanity (incl. calibrated sky exposures)."""
+    scene = C._scene(scene)
+    lights = [o for o in scene.objects if o.type == "LIGHT" and not o.hide_render]
+    world = _world_info(scene)
+    exposure = float(scene.view_settings.exposure)
+    fails, warns = [], []
+
+    if not lights and not world["sky"] and world["light_lum"] < 0.1:
+        fails.append({"code": "LIGHT_NONE", "object": scene.name, "value": round(world["light_lum"], 4),
+                      "limit": ">= 1 light or bright world", "fix": "B.light_rig('softbox_product', subject=hero)"})
+    elif not lights and not world["sky"]:
+        warns.append({"code": "LIGHT_WORLD_ONLY", "object": scene.name, "value": round(world["light_lum"], 3),
+                      "limit": "key light", "fix": "Add a shaped key: B.light_rig('softbox_product')"})
+
+    for o in lights:
+        ld = o.data
+        if ld.type in ("POINT", "SPOT") and getattr(ld, "shadow_soft_size", 0.0) < 0.005:
+            warns.append({"code": "LIGHT_HARD_ZERO_SIZE", "object": o.name,
+                          "value": round(ld.shadow_soft_size, 4), "limit": ">= 0.005 m",
+                          "fix": f"bpy.data.objects[{o.name!r}].data.shadow_soft_size = 0.1"})
+        elif ld.type == "AREA" and ld.size < 0.005:
+            warns.append({"code": "LIGHT_HARD_ZERO_SIZE", "object": o.name, "value": round(ld.size, 4),
+                          "limit": ">= 0.005 m", "fix": "Give the area light a real size"})
+    if len(lights) == 1 and lights[0].data.type == "POINT" and abs(lights[0].data.energy - 1000.0) < 1e-3:
+        warns.append({"code": "LIGHT_DEFAULT_POINT", "object": lights[0].name, "value": 1000.0,
+                      "limit": "shaped rig", "fix": "Replace the factory light: B.light_rig('softbox_product')"})
+
+    if not world["sky"] and world["light_lum"] > 1.0:
+        fails.append({"code": "LIGHT_WORLD_WASHOUT", "object": scene.world.name if scene.world else "-",
+                      "value": round(world["light_lum"], 3), "limit": "<= 1.0",
+                      "fix": "Lower world strength (0.1-0.3) and light with shaped sources"})
+    elif not world["sky"] and lights and world["light_lum"] > 0.6:
+        warns.append({"code": "LIGHT_WORLD_WASHOUT", "object": scene.world.name if scene.world else "-",
+                      "value": round(world["light_lum"], 3), "limit": "<= 0.6",
+                      "fix": "A flat bright world kills contrast; use the split studio dome (0.2)"})
+
+    # Key/fill: approximate irradiance at the subject centre from each unlinked light.
+    objs = _subject_objects(subject)
+    center = _subject_frame(objs)[0]
+    irr = []
+    for o in lights:
+        ld = o.data
+        if o.light_linking.receiver_collection is not None or ld.type == "SUN":
+            continue
+        off = o.matrix_world.translation - center
+        d2 = max(off.length_squared, 1e-4)
+        e = ld.energy * (2.0 ** getattr(ld, "exposure", 0.0)) / (4.0 * math.pi * d2)
+        horiz = Vector((off.x, off.y, 0.0))
+        side = horiz.length > 0.5 * off.length  # elevation < 60 deg: a side light, not a top
+        irr.append((e, o.name, horiz, side))
+    irr.sort(key=lambda t: -t[0])
+    ratio, fill_name = None, None
+    if irr:
+        key_e, key_name, key_h, _ = irr[0]
+        # Fill = strongest SIDE light > 45 deg around from the key (tops/rims don't count).
+        opp = [t for t in irr[1:] if t[3] and key_h.length > 1e-6
+               and key_h.normalized().dot(t[2].normalized()) < math.cos(math.radians(45.0))]
+        if opp and opp[0][0] > 0:
+            ratio, fill_name = key_e / opp[0][0], opp[0][1]
+            if ratio < 1.5:
+                warns.append({"code": "LIGHT_FLAT_RATIO", "object": key_name, "value": round(ratio, 2),
+                              "limit": ">= 1.5 (key:fill)",
+                              "fix": f"Drop {fill_name} 1.5-2.5 stops below the key"})
+
+    if world["sky"]:
+        el = world["sun_elevation_deg"]
+        expect = -4.3 if el >= 20 else (-3.0 if el >= 0 else 2.0)
+        if abs(exposure - expect) > 2.0:
+            warns.append({"code": "LIGHT_EXPOSURE_SKY", "object": scene.name, "value": round(exposure, 2),
+                          "limit": f"{expect:+.1f} +/- 2 EV (sun {el:.0f} deg)",
+                          "fix": f"scene.view_settings.exposure = {expect}"})
+    elif abs(exposure) > 4.0:
+        warns.append({"code": "LIGHT_EXPOSURE_EXTREME", "object": scene.name, "value": round(exposure, 2),
+                      "limit": "-4..+4 EV", "fix": "Fix light levels instead of extreme view exposure"})
+
+    stats = {"lights": len(lights), "light_names": [o.name for o in lights], "world": world,
+             "exposure": exposure, "key_fill_ratio": ratio, "fill_light": fill_name,
+             "rig": scene.get("blendy_light_rig")}
+    return C.make_verdict(fails, warns, stats)
+
+
+# ---------------------------------------------------------------------------
+# 6. Shaderball calibration sheet
+# ---------------------------------------------------------------------------
+
+_TILE_PX = {"draft": 256, "review": 384, "final": 512}
+
+
+def _shaderball(name, coll):
+    import bmesh
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=64, v_segments=32, radius=0.5)
+    for v in bm.verts:
+        v.co.z += 0.5
+    bm.to_mesh(me)
+    bm.free()
+    ob = bpy.data.objects.new(name, me)
+    coll.objects.link(ob)
+    C.set_smooth_shading(ob)
+    return ob
+
+
+def render_calibration_sheet(preset_names=None, output_path=None, quality: str = "draft",
+                             light_preset: str = "softbox_product") -> dict:
+    """Render a labelled shaderball grid of material presets (CI / preset verification).
+
+    Builds an isolated temporary scene (the user's scene, rig and backdrop are untouched),
+    renders one sphere per preset on a sweep under ``light_preset``, composes a labelled
+    grid with a 3-char view token, saves ``output_path`` (PNG) and cleans up. Returns
+    ``{path, presets, token, tile_px, seconds, tiles: {preset: {mean, p50}}}``.
+    """
+    names = list(preset_names) if preset_names else list(MATERIAL_PRESETS)
+    bad = [n for n in names if n not in MATERIAL_PRESETS]
+    if bad:
+        raise KeyError(f"Unknown presets {bad}. Valid: {sorted(MATERIAL_PRESETS)}")
+    tier = (quality or "draft").lower()
+    if tier not in C.QUALITY_TIERS:
+        raise ValueError(f"quality must be one of {list(C.QUALITY_TIERS)}")
+    if output_path is None:
+        output_path = os.path.join(tempfile.mkdtemp(prefix="blendy_calib_"), "calibration_sheet.png")
+    output_path = os.path.abspath(output_path)
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
+    tile = _TILE_PX[tier]
+
+    win = bpy.context.window
+    prev_scene = bpy.context.scene
+    user_engine = prev_scene.render.engine
+    scn = bpy.data.scenes.new("BlendyCalib")
+    scn.world = bpy.data.worlds.new("BlendyCalib_World")
+    pre = "BlendyCalib_"
+    t0 = time.time()
+    tiles, labels, tile_stats = [], [], {}
+    try:
+        if win is not None:
+            win.scene = scn
+        eng = user_engine if user_engine in ("CYCLES", "BLENDER_EEVEE") else "CYCLES"
+        C.configure_render_engine(scn, engine=eng, quality=tier, resolution=(tile, tile))
+        C.configure_color_management(scn, look="AgX - Medium High Contrast")
+        hero_coll = C.ensure_collection(pre + "HERO")
+        ball = _shaderball(pre + "Ball", hero_coll)
+        backdrop("sweep", color="#2a2c30", subject=ball, collection=pre + "SET", name=pre + "Sweep")
+        light_rig(light_preset, subject=ball, collection=pre + "LIGHTS", _prefix=pre + "Light_")
+        cam_data = bpy.data.cameras.new(pre + "Cam")
+        cam_data.lens = 70.0
+        cam = bpy.data.objects.new(pre + "Cam", cam_data)
+        hero_coll.objects.link(cam)
+        cam.location = Vector((0.0, -3.6, 1.15))
+        _aim(cam, (0.0, 0.0, 0.5))
+        scn.camera = cam
+        for i, pname in enumerate(names):
+            mat = create_material(f"{pre}{pname}", pname, use_textures=True)
+            if ball.data.materials:
+                ball.data.materials[0] = mat
+            else:
+                ball.data.materials.append(mat)
+            path = os.path.join(os.path.dirname(output_path), f".calib_{i:02d}_{pname}.png")
+            scn.render.filepath = path
+            if win is not None:
+                bpy.ops.render.render(write_still=True)
+            else:  # pragma: no cover - no window (unusual)
+                with bpy.context.temp_override(scene=scn, view_layer=scn.view_layers[0]):
+                    bpy.ops.render.render(write_still=True)
+            img = C.load_image_rgba_u8(path)
+            lum = (0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]) / 255.0
+            tile_stats[pname] = {"mean": float(lum.mean()), "p50": float(np.median(lum))}
+            tiles.append(img)
+            labels.append(pname.upper().replace("_", " "))
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        token = C.generate_view_token()
+        cols = min(len(tiles), 7 if len(tiles) > 12 else 4)
+        grid = C.compose_grid(tiles, cols=cols, labels=labels, token=token,
+                              header=f"BLENDY MATERIAL CALIBRATION  {len(tiles)} PRESETS  {light_preset.upper()}")
+        C.save_rgba_u8_png(grid, output_path)
+    finally:
+        if win is not None:
+            win.scene = prev_scene
+        for ob in [o for o in bpy.data.objects if o.name.startswith(pre)]:
+            C.remove_if_exists(ob.name, "OBJECT")  # also frees its unused mesh/light/camera
+        for attr in ("meshes", "lights", "cameras"):
+            dcoll = getattr(bpy.data, attr)
+            for d in [d for d in dcoll if d.name.startswith(pre) and d.users == 0]:
+                dcoll.remove(d)
+        for m in [m for m in bpy.data.materials if m.name.startswith(pre) and m.users == 0]:
+            bpy.data.materials.remove(m)
+        for c in [c for c in bpy.data.collections if c.name.startswith(pre)]:
+            bpy.data.collections.remove(c)
+        world = scn.world
+        bpy.data.scenes.remove(scn)
+        if world is not None and world.users == 0:
+            bpy.data.worlds.remove(world)
+    return {"path": output_path, "presets": names, "token": token, "tile_px": tile,
+            "seconds": round(time.time() - t0, 2), "tiles": tile_stats, "light_preset": light_preset}
