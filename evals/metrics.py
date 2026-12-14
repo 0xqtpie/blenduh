@@ -49,7 +49,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import imgio  # noqa: E402
 
-HARNESS_VERSION = "1.0.0"
+HARNESS_VERSION = "1.1.0"  # 1.1.0: c5 lava_keeps_colour reads warm glow in the sphere, not the top 1 %
 UNIVERSAL_WEIGHT = 2.5
 GEOM_TYPES = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
 
@@ -89,6 +89,10 @@ FROZEN = {
     "c4_pop_min_m": 0.02, "c4_pop_factor": 4.0, "c4_filmstrip_frames": 8, "c4_filmstrip_samples": 16,
     "c5_diameter": [0.2, 0.5], "c5_top_sat": 0.30, "c5_clip_pass": 0.03, "c5_clip_zero": 0.10,
     "c5_obsidian_p25": 0.12, "c5_obsidian_spread": 0.25,
+    # v1.1 lava_keeps_colour: warm glow pixels inside the sphere, not the frame's top 1 % (see Scorer.c5_lava)
+    "c5_glow_min_r": 0.25, "c5_glow_warm_rb": 0.08, "c5_glow_min_luma": 0.20, "c5_glow_min_frac": 0.003,
+    "c5_glow_hot_pct": 20.0, "c5_hot_warm_rb": 0.20,
+    "c5_core_white_level": 0.96, "c5_core_white_pass": 0.02, "c5_core_white_zero": 0.06,
 }
 
 _TEX_IDS = ("ShaderNodeAttribute", "ShaderNodeVertexColor")
@@ -1666,6 +1670,43 @@ class Scorer:
                 return nonflat, float((hi - lo).mean()), cv
         return [], float("nan"), None
 
+    @staticmethod
+    def c5_lava(px):
+        """Score the lava colour from the hero-sphere pixels ``px`` (N x 3 display values).
+
+        v1.0 took the top 1 % brightest pixels of the whole frame. On glossy black obsidian those are
+        the neutral white Fresnel reflections of the studio lights, so rich orange-red lava scored 0.
+        v1.1 measures only the WARM GLOW pixels inside the sphere (R >= 0.25, R - B >= 0.08,
+        luma >= 0.20: neutral white / cyan speculars have R ~= B and are excluded) and asks:
+          * gate:   >= 0.3 % of sphere pixels glow warm (no lava -> 0);
+          * 0.4:    the hottest 20 % of the glow keep saturation >= c5_top_sat (a blown-out lava core
+                    passes AgX's path to white and sinks to ~0.1);
+          * 0.4:    the hottest 20 % still read orange-red (mean R > G > B, R - B >= 0.20);
+          * 0.2:    sphere pixels clipped to white (R, G, B >= 0.96) stay < 2 % (ramp to 0 at 6 %).
+        The 0.30 saturation cut is deliberate: AgX desaturates the brightest cores of genuine lava
+        too (calibrated on real runs: rich orange-red lava 0.41 to 0.53, a white-blob core 0.09).
+        """
+        px = np.asarray(px, np.float32).reshape(-1, 3)
+        n = max(len(px), 1)
+        Y = luma(px)
+        r, b = px[:, 0], px[:, 2]
+        warm = (r >= FROZEN["c5_glow_min_r"]) & (r - b >= FROZEN["c5_glow_warm_rb"]) & (Y >= FROZEN["c5_glow_min_luma"])
+        white = float(np.all(px >= FROZEN["c5_core_white_level"], axis=-1).sum()) / n
+        det = {"glow_frac": float(warm.sum()) / n, "white_core_frac": white, "sphere_px": int(len(px))}
+        if det["glow_frac"] < FROZEN["c5_glow_min_frac"]:
+            det["reason"] = "no warm glow in the sphere"
+            return 0.0, det
+        yw = Y[warm]
+        hot = px[warm][yw >= np.percentile(yw, 100.0 - FROZEN["c5_glow_hot_pct"])]
+        _, sat, _ = rgb_to_hsv(hot)
+        mc = hot.mean(0)
+        sat_ok = float(sat.mean()) >= FROZEN["c5_top_sat"]
+        hue_ok = bool(mc[0] > mc[1] > mc[2] and mc[0] - mc[2] >= FROZEN["c5_hot_warm_rb"])
+        s_w = ramp(white, FROZEN["c5_core_white_pass"], FROZEN["c5_core_white_zero"])
+        det.update(hot_px=int(len(hot)), hot_mean_sat=float(sat.mean()), hot_mean_rgb=mc,
+                   saturation_ok=sat_ok, orange_red_ok=hue_ok, white_core_score=s_w)
+        return 0.4 * sat_ok + 0.4 * hue_ok + 0.2 * s_w, det
+
     def c5(self):
         out = {}
         parts, diam, cv = self.c5_sphere()
@@ -1674,29 +1715,26 @@ class Scorer:
         if self.final is None:
             return out
         rgb = self.final
-        Y = luma(rgb).ravel()
-        flat = rgb.reshape(-1, 3)
-        k = max(1, int(0.01 * len(Y)))
-        top = flat[np.argpartition(-Y, k - 1)[:k]]
-        _, sat, _ = rgb_to_hsv(top)
-        mc = top.mean(0)
-        s_l = (0.5 * (1.0 if float(sat.mean()) >= FROZEN["c5_top_sat"] else 0.0)
-               + 0.5 * (1.0 if (mc[0] > mc[1] > mc[2] and mc[0] - mc[2] > 0.1) else 0.0))
-        out["lava_keeps_colour"] = (6.0, s_l, {"top1pct_mean_sat": float(sat.mean()), "top1pct_mean_rgb": mc})
-        cf = float(clipped(rgb).mean())
-        glow = any(classify_material(m)["emissive"] for h in self.hero for m in h["mats"].values()) or s_l > 0
-        out["no_white_clipping"] = (4.0, ramp(cf, FROZEN["c5_clip_pass"], FROZEN["c5_clip_zero"]) if glow else 0.0,
-                                    {"clipped_frac": cf, "glow_present": glow})
         m = self.mask_at_final()
         names = {p["name"] for p in parts}
         ids = [i for i, n in self.mask_ids.items() if n in names]
         if m is not None and ids and np.isin(m, ids).any():
-            Ys = luma(rgb)[np.isin(m, ids)]
+            sel = np.isin(m, ids)
             region = "sphere mask"
         else:
             h, w = rgb.shape[:2]
-            Ys = luma(rgb)[h // 4:3 * h // 4, w // 4:3 * w // 4].ravel()
+            sel = np.zeros(rgb.shape[:2], bool)
+            sel[h // 4:3 * h // 4, w // 4:3 * w // 4] = True
             region = "centre crop (no sphere found: half credit at most)"
+        s_l, lava = self.c5_lava(rgb[sel])
+        if region != "sphere mask":
+            s_l *= 0.5
+        out["lava_keeps_colour"] = (6.0, s_l, dict(lava, region=region))
+        cf = float(clipped(rgb).mean())
+        glow = any(classify_material(m)["emissive"] for h in self.hero for m in h["mats"].values()) or s_l > 0
+        out["no_white_clipping"] = (4.0, ramp(cf, FROZEN["c5_clip_pass"], FROZEN["c5_clip_zero"]) if glow else 0.0,
+                                    {"clipped_frac": cf, "glow_present": glow})
+        Ys = luma(rgb)[sel]
         p25, p95 = float(np.percentile(Ys, 25)), float(np.percentile(Ys, 95))
         s_o = (0.5 * (1.0 if p25 < FROZEN["c5_obsidian_p25"] else 0.0)
                + 0.5 * (1.0 if p95 - p25 > FROZEN["c5_obsidian_spread"] else 0.0))
