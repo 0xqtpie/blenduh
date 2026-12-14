@@ -70,7 +70,7 @@ An unknown attribute raises `AttributeError` and an unknown enum raises `TypeErr
 3. **Each tile** against the checkpoints below, then a 100% crop of the detail. Never judge bevels from a thumbnail.
 4. List **three visible defects**, rank them by effect on the shot (not by ease of fixing), fix the worst **cause**, and change one category per pass.
 5. Re-review with identical camera, exposure, seed and samples. Then do one **challenge view** the fix was not tuned on: orbit 30–60°, or move the key 45°.
-6. `accept <token> --defects "1. ...; 2. ...; 3. ..."`, at most four passes, then `B.deliver`.
+6. `accept <token> --defects "1. ...; 2. ...; 3. ..."`, four passes normally (up to two extra targeted passes while any explicit prompt requirement stays broken), then `B.deliver`.
 
 | Checkpoint | Tile | Pass when |
 |---|---|---|

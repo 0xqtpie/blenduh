@@ -8,3 +8,6 @@ __pycache__/
 .tldrignore
 .venv/
 tmp/
+evals/runs/
+evals/comparisons/
+evals/comparisons_v2/
