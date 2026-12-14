@@ -25,6 +25,12 @@ from contextlib import contextmanager
 
 import numpy as np
 
+# Blender enables CPU flush-to-zero / denormals-are-zero, so numpy's ``finfo`` probe of the
+# smallest subnormal reads 0.0 and emits a spurious UserWarning on first use. Silence exactly
+# that message (nothing else) for every module that imports blendy.
+_SUBNORMAL_WARNING = r"The value of the smallest subnormal for <class 'numpy\.float(32|64)'> type is zero\."
+warnings.filterwarnings("ignore", message=_SUBNORMAL_WARNING, category=UserWarning)
+
 try:  # Allow the pure-numpy helpers to be imported/tested outside Blender.
     import bpy
     from mathutils import Matrix, Vector
@@ -241,13 +247,35 @@ def _wipe_scene_data(scene) -> None:
     for other in list(bpy.data.scenes):
         if other != scene:
             bpy.data.scenes.remove(other)
+    # Every world goes, the active one included: a previous light rig's sky / HDRI dome,
+    # volume or AO settings must never survive into a fresh build.
+    scene.world = None
     for w in list(bpy.data.worlds):
-        if w != scene.world:
-            bpy.data.worlds.remove(w)
+        bpy.data.worlds.remove(w)
     try:
         bpy.data.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=True)
     except TypeError:  # pragma: no cover - signature drift guard
         bpy.data.orphans_purge()
+
+
+WORLD_BACKGROUND = (0.05, 0.05, 0.055, 1.0)
+
+
+def _fresh_world(scene, name: str = "World", color=WORLD_BACKGROUND, strength: float = 1.0):
+    """Give ``scene`` a brand-new world: exactly Background -> World Output, dark neutral."""
+    world = bpy.data.worlds.new(name)
+    scene.world = world
+    world.color = tuple(color[:3])
+    tree = ensure_world_nodes(world)
+    tree.nodes.clear()
+    out = tree.nodes.new("ShaderNodeOutputWorld")
+    out.location = (200, 0)
+    bg = tree.nodes.new("ShaderNodeBackground")
+    bg.location = (0, 0)
+    bg.inputs["Color"].default_value = tuple(color)
+    bg.inputs["Strength"].default_value = float(strength)
+    tree.links.new(bg.outputs["Background"], out.inputs["Surface"])
+    return world
 
 
 def new_scene(engine: str = "CYCLES", look: str = "AgX - Medium High Contrast",
@@ -258,7 +286,8 @@ def new_scene(engine: str = "CYCLES", look: str = "AgX - Medium High Contrast",
 
     Removes every object & datablock (factory cube/camera/light, orphans), sets metric
     units (1 BU = 1 m, Z-up), timeline, ``HERO``/``SET``/``LIGHTS``/``CAMERAS`` collections,
-    a neutral world, the render engine (Cycles GPU+OIDN+light tree or EEVEE), AgX color
+    a fresh dark-neutral world (every previous world, sky dome and ``compositor_effects``
+    entry is removed), the render engine (Cycles GPU+OIDN+light tree or EEVEE), AgX color
     management, and ``random.seed(seed)`` for reproducible procedural choices.
     """
     check_blender_version()
@@ -281,13 +310,7 @@ def new_scene(engine: str = "CYCLES", look: str = "AgX - Medium High Contrast",
 
     colls = {name: ensure_collection(name) for name in STANDARD_COLLECTIONS}
 
-    world = scene.world or bpy.data.worlds.new("World")
-    scene.world = world
-    tree = ensure_world_nodes(world)
-    bg = next((n for n in tree.nodes if n.bl_idname == "ShaderNodeBackground"), None)
-    if bg is not None:
-        bg.inputs["Color"].default_value = (0.05, 0.05, 0.055, 1.0)
-        bg.inputs["Strength"].default_value = 1.0
+    world = _fresh_world(scene)
 
     render = configure_render_engine(scene, engine=engine, device=device, quality=quality)
     color = configure_color_management(scene, view_transform="AgX", look=look, exposure=exposure)

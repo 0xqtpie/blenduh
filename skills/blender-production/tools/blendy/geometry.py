@@ -221,6 +221,53 @@ def _drop_chart_layer(bm) -> None:
         bm.faces.layers.int.remove(lay)
 
 
+# A wrap strip uses ONE u-scale for every ring, so a ring whose circumference differs from the
+# reference by a factor c is stretched by exactly c (conformal K = area stretch = c). Rows are
+# therefore grouped into contiguous bands whose circumferences stay within _BAND_RATIO; each
+# band gets its own u-scale (geometric mean of its extremes -> worst K = sqrt(_BAND_RATIO)
+# = 1.3) at the shared metric texel density. Profiles that already fit stay ONE seamless strip.
+_BAND_RATIO = 1.69
+_BAND_CHART_BASE = 3  # chart ids: 0 = widest band, 1/2 = caps, 3.. = other bands
+
+
+def _strip_bands(spans, ratio: float = _BAND_RATIO) -> list:
+    """Greedy contiguous partition of rows into bands whose ring circumferences stay within
+    ``max / min <= ratio``. ``spans`` = per row ``(c_min, c_max)`` of its two rings. Returns
+    ``[[row_pos, ...], ...]`` (positions into ``spans``)."""
+    bands, cur, lo, hi = [], [], math.inf, 0.0
+    for i, (a, b) in enumerate(spans):
+        a, b = max(float(min(a, b)), 1e-15), max(float(max(a, b)), 1e-15)
+        nlo, nhi = min(lo, a), max(hi, b)
+        if cur and nhi / nlo > ratio:
+            bands.append(cur)
+            cur, nlo, nhi = [], a, b
+        cur.append(i)
+        lo, hi = nlo, nhi
+    if cur:
+        bands.append(cur)
+    return bands
+
+
+def _band_ref(band, spans) -> float:
+    """Band u-scale: geometric mean of its extreme circumferences (balances worst K)."""
+    return math.sqrt(min(min(spans[i]) for i in band) * max(max(spans[i]) for i in band))
+
+
+def _band_chart_ids(bands, spans) -> list:
+    """Chart id per band: the widest band is chart 0 (spans u = 0..1 in STRIP layout)."""
+    if len(bands) == 1:
+        return [0]
+    widest = int(np.argmax([_band_ref(b, spans) for b in bands]))
+    ids, nxt = [], _BAND_CHART_BASE
+    for k in range(len(bands)):
+        if k == widest:
+            ids.append(0)
+        else:
+            ids.append(nxt)
+            nxt += 1
+    return ids
+
+
 def _free_name(name: str) -> None:
     """Remove object ``name`` and an unused mesh ``name`` so a rebuild keeps the exact name."""
     C.remove_if_exists(name, "OBJECT")
@@ -558,6 +605,8 @@ def _revolve(bm, uvl, prof, sharp, N: int, closed_loop: bool = False, cap_start:
     whose interior follows the profile, or a single welded fan vertex otherwise.
     Charts: 0 = wrap strip (``u`` = circumference, ``v`` = profile arc length), 1/2 = planar
     pole/cap islands (cap faces + adjacent near-flat rows, right-handed by their normal).
+    When the strip's ring circumferences vary by more than ``_BAND_RATIO`` it is split into
+    radius bands (charts 0 = widest, 3..) so the angle/area stretch stays <= ~1.3.
     """
     prof = np.array(prof, dtype=np.float64)
     sharp = np.array(sharp, dtype=bool)
@@ -704,6 +753,7 @@ def _revolve(bm, uvl, prof, sharp, N: int, closed_loop: bool = False, cap_start:
     strip_rows = [k for k in range(len(rows)) if k not in start_rows and k not in end_rows]
 
     c_mean = _TAU * max(rmax, 1e-9)
+    n_bands = 0
     if strip_rows:
         num = den = 0.0
         for k in strip_rows:
@@ -713,27 +763,35 @@ def _revolve(bm, uvl, prof, sharp, N: int, closed_loop: bool = False, cap_start:
             den += L
         if den > 0 and num > 0:
             c_mean = num / den
-        s0 = s_prof[rows[strip_rows[0]][0]]
-        strip_faces = []
-        for k in strip_rows:
-            a, b = rows[k]
-            va = s_prof[a] - s0
-            vb = (s_total if (closed_loop and b == lo and a == hi) else s_prof[b]) - s0
-            A, Bv = rings[a], rings[b]
-            for j, f in enumerate(row_faces[k]):
-                u0, u1 = j / N * c_mean, (j + 1) / N * c_mean  # closing quad ends at u=1, never 0
-                uvmap = {A[j]: (u0, va), A[(j + 1) % N]: (u1, va),
-                         Bv[(j + 1) % N]: (u1, vb), Bv[j]: (u0, vb)}
-                for loop in f.loops:
-                    loop[uvl].uv = uvmap[loop.vert]
-                strip_faces.append(f)
-        _tag(bm, strip_faces, 0)
+        spans = [(_TAU * prof[rows[k][0], 0], _TAU * prof[rows[k][1], 0]) for k in strip_rows]
+        bands = _strip_bands(spans)
+        chart_ids = _band_chart_ids(bands, spans)
+        n_bands = len(bands)
+        for band, cid in zip(bands, chart_ids):
+            c_ref = c_mean if n_bands == 1 else _band_ref(band, spans)
+            s0 = s_prof[rows[strip_rows[band[0]]][0]]
+            band_faces = []
+            for pos in band:
+                k = strip_rows[pos]
+                a, b = rows[k]
+                va = s_prof[a] - s0
+                vb = (s_total if (closed_loop and b == lo and a == hi) else s_prof[b]) - s0
+                A, Bv = rings[a], rings[b]
+                for j, f in enumerate(row_faces[k]):
+                    u0, u1 = j / N * c_ref, (j + 1) / N * c_ref  # closing quad ends at u=1, never 0
+                    uvmap = {A[j]: (u0, va), A[(j + 1) % N]: (u1, va),
+                             Bv[(j + 1) % N]: (u1, vb), Bv[j]: (u0, vb)}
+                    for loop in f.loops:
+                        loop[uvl].uv = uvmap[loop.vert]
+                    band_faces.append(f)
+            _tag(bm, band_faces, cid)
     for cid, (cap_faces, crow) in enumerate(((start_faces, start_rows), (end_faces, end_rows)), 1):
         faces = list(cap_faces) + [f for k in crow for f in row_faces[k]]
         if faces:
             _planar_uv(uvl, faces, _mean_normal(cap_faces))
             _tag(bm, faces, cid)
-    return {"segments": N, "rings": hi - lo + 1, "c_mean": c_mean, "closed_loop": closed_loop,
+    return {"segments": N, "rings": hi - lo + 1, "c_mean": c_mean, "uv_bands": n_bands,
+            "closed_loop": closed_loop,
             "start_cap": start_kind, "end_cap": end_kind, "flipped_profile": bool(flip)}
 
 
@@ -1074,6 +1132,7 @@ def rounded_box(name: str, size=(1.0, 1.0, 1.0), corner_radius: float = 0.0,
     if weighted_normals:
         _add_weighted_normal(obj)
     obj["blendy_uv_authored"] = True
+    obj["blendy_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
     obj["blendy_params"] = {"size": [sx, sy, sz], "corner_radius": cr, "edge_bevel": e,
                             "bevel_segments": segs, "rings": info["rings"]}
     return obj
@@ -1165,6 +1224,7 @@ def chamfered_cylinder(name: str, radius: float = 0.5, depth: float = 1.0, segme
     if weighted_normals:
         _add_weighted_normal(obj)
     obj["blendy_uv_authored"] = True
+    obj["blendy_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
     obj["blendy_params"] = {"radius": r, "depth": h, "segments": N, "bevel_width": b,
                             "knurl": knurl, "knurl_depth": float(knurl_depth) if knurl else 0.0,
                             "rings": info["rings"]}
@@ -1215,9 +1275,11 @@ def lathe(name: str, profile_rz, segments: int = 64, interpolate: str = "CATMULL
     _finish_uvs(bm, uvl, uv_fit)
     obj = _new_object(name, bm, collection, "lathe")
     obj["blendy_uv_authored"] = True
+    obj["blendy_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
     obj["blendy_params"] = {"segments": info["segments"], "rings": info["rings"],
                             "thickness": t, "closed_loop": closed_loop,
-                            "start_cap": info["start_cap"] or "", "end_cap": info["end_cap"] or ""}
+                            "start_cap": info["start_cap"] or "", "end_cap": info["end_cap"] or "",
+                            "uv_bands": info["uv_bands"]}
     return obj
 
 
@@ -1230,7 +1292,8 @@ def loft(name: str, rings, cyclic_u: bool = True, cyclic_v: bool = False, cap_en
     ``cap_ends`` closes both ends (pure-quad grid caps when ring size % 4 == 0, else ngons).
     Faces are wound outward (rings are reversed automatically if needed). UVs: ``u`` = per-ring
     perimeter fraction (seam closes at 1.0), ``v`` = surface arc length between rings / mean
-    perimeter (true aspect). ``subdiv_levels > 0`` adds a Subdivision Surface modifier.
+    perimeter (true aspect); rings whose perimeters differ by more than 1.69x go to separate
+    bands (own u-scale, shared texel density) so stretch stays <= ~1.3. ``subdiv_levels > 0`` adds a Subdivision Surface modifier.
     """
     try:
         R = np.array([np.asarray(r, dtype=np.float64) for r in rings])
@@ -1266,20 +1329,26 @@ def loft(name: str, rings, cyclic_u: bool = True, cyclic_v: bool = False, cap_en
     v_acc = [0.0]
     for a, b in rows:
         v_acc.append(v_acc[-1] + float(np.mean(np.linalg.norm(R[b] - R[a], axis=1))))
-    strip = []
-    for ri, (a, b) in enumerate(rows):
-        va, vb = v_acc[ri], v_acc[ri + 1]
-        A, Bv = verts[a], verts[b]
-        for k in range(cols):
-            k1 = (k + 1) % M
-            f = bm.faces.new((A[k], A[k1], Bv[k1], Bv[k]))
-            f.smooth = smooth
-            uvmap = {A[k]: (fracs[a][k] * p_mean, va), A[k1]: (fracs[a][k + 1] * p_mean, va),
-                     Bv[k1]: (fracs[b][k + 1] * p_mean, vb), Bv[k]: (fracs[b][k] * p_mean, vb)}
-            for loop in f.loops:
-                loop[uvl].uv = uvmap[loop.vert]
-            strip.append(f)
-    _tag(bm, strip, 0)
+    spans = [(perims[a], perims[b]) for a, b in rows]
+    bands = _strip_bands(spans)
+    chart_ids = _band_chart_ids(bands, spans)
+    for band, cid in zip(bands, chart_ids):
+        p_ref = p_mean if len(bands) == 1 else _band_ref(band, spans)
+        band_faces = []
+        for ri in band:
+            a, b = rows[ri]
+            va, vb = v_acc[ri], v_acc[ri + 1]
+            A, Bv = verts[a], verts[b]
+            for k in range(cols):
+                k1 = (k + 1) % M
+                f = bm.faces.new((A[k], A[k1], Bv[k1], Bv[k]))
+                f.smooth = smooth
+                uvmap = {A[k]: (fracs[a][k] * p_ref, va), A[k1]: (fracs[a][k + 1] * p_ref, va),
+                         Bv[k1]: (fracs[b][k + 1] * p_ref, vb), Bv[k]: (fracs[b][k] * p_ref, vb)}
+                for loop in f.loops:
+                    loop[uvl].uv = uvmap[loop.vert]
+                band_faces.append(f)
+        _tag(bm, band_faces, cid)
     if cap_ends and cyclic_u and not cyclic_v:
         for cid, ring in ((1, verts[0]), (2, verts[-1])):
             if M % 4 == 0 and M >= 8:
@@ -1303,8 +1372,10 @@ def loft(name: str, rings, cyclic_u: bool = True, cyclic_v: bool = False, cap_en
         mod.render_levels = int(subdiv_levels)
         mod.uv_smooth = "PRESERVE_BOUNDARIES"
     obj["blendy_uv_authored"] = True
+    obj["blendy_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
     obj["blendy_params"] = {"rings": nr, "ring_points": M, "cyclic_u": bool(cyclic_u),
-                            "cyclic_v": bool(cyclic_v), "cap_ends": bool(cap_ends)}
+                            "cyclic_v": bool(cyclic_v), "cap_ends": bool(cap_ends),
+                            "uv_bands": len(bands)}
     return obj
 
 
@@ -1340,6 +1411,7 @@ def extrude_profile(name: str, outline_xy, depth: float = 0.1, bevel_width: floa
     if weighted_normals:
         _add_weighted_normal(obj)
     obj["blendy_uv_authored"] = True
+    obj["blendy_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
     obj["blendy_params"] = {"depth": h, "bevel_width": b, "outline_points": info["outline_points"]}
     return obj
 
@@ -1431,6 +1503,7 @@ def pipe(name: str, points, radius: float = 0.01, profile_segments: int = 24,
     _finish_uvs(bm, uvl, uv_fit)
     obj = _new_object(name, bm, collection, "pipe")
     obj["blendy_uv_authored"] = True
+    obj["blendy_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
     obj["blendy_params"] = {"radius": r, "length": L, "profile_segments": M, "rings": len(rings),
                             "cap_bevel": b}
     return obj

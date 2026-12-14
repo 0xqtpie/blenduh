@@ -421,38 +421,20 @@ def _call_tolerant(fn, *args, **kwargs):
         return fn(*args)
 
 
-def _build_material(name: str, spec: dict, preset: str, color=None, roughness=None,
-                    wear=0.0, smudge=0.0, dust=0.0, scale_m=None, **overrides):
-    if bpy is None:
-        raise RuntimeError("blendy.materials must run inside Blender.")
-    overrides = dict(overrides)
-    temp_k = overrides.pop("temp_k", None)
-    strength = overrides.pop("strength", None)
-    rrange = overrides.pop("roughness_range", None)
-    bump = float(overrides.pop("bump", spec.get("bump", 0.0)))
-    pattern = overrides.pop("pattern", spec.get("pattern"))
-    use_textures = bool(overrides.pop("use_textures", True))
+def _apply_calibration(bsdf, spec: dict, preset: str, color, overrides: dict, emission: dict,
+                       rmin: float, rmax: float):
+    """Apply a preset's enums, socket defaults, colour, overrides and albedo clamp to ``bsdf``.
+
+    Idempotent: called once on the fresh BSDF and again after ``blendy.textures`` rebuilt the
+    tree. Linked sockets (pattern-driven Base Color / Roughness) keep their links; their
+    ``default_value`` still records the calibrated value for viewport colour and audits.
+    Returns the clamped base colour (RGBA).
+    """
     cls = spec["cls"]
-    scale_m = float(scale_m) if scale_m is not None else float(spec.get("scale_m", 0.1))
-
-    mat = bpy.data.materials.get(name)
-    if mat is None:
-        mat = bpy.data.materials.new(name)
-    tree = C.ensure_material_nodes(mat)  # never touches deprecated use_nodes
-    tree.nodes.clear()  # rebuild in place: assignments kept, no .001
-    out = tree.nodes.new("ShaderNodeOutputMaterial")
-    out.location = (300, 0)
-    bsdf = tree.nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.location = (0, 0)
-    tree.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
-
     for prop, val in spec.get("props", {}).items():  # enums BEFORE sockets
         setattr(bsdf, prop, val)
     for sock_name, val in spec["inputs"].items():
         _set_input(bsdf, sock_name, val)
-
-    # Base colour override (hex sRGB or linear tuple) + albedo discipline.
-    emission = dict(spec.get("emission") or {})
     if color is not None:
         rgba = C.parse_color(color)
         if cls == "emissive" and not emission.get("cracks"):
@@ -468,13 +450,101 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
             raise KeyError(f"material({preset!r}): unknown override {key!r}. Valid: "
                            f"{sorted(_SPECIAL_KWARGS)} + Principled inputs {valid}")
         _set_input(bsdf, sname, val)
-
     base = tuple(_find_socket(bsdf, "Base Color").default_value)
     if cls == "metal":
         base = tuple(max(0.0, min(1.0, c)) for c in base[:3]) + (1.0,)
     elif cls in ("dielectric", "emissive"):
         base = _clamp_albedo(base)
     _set_input(bsdf, "Base Color", base)
+    _set_input(bsdf, "Roughness", 0.5 * (rmin + rmax))
+    return base
+
+
+def _texture_params(tex, pattern: str, cls: str, base, rmin: float, rmax: float,
+                    user_scale_m, emission: dict, bsdf) -> dict:
+    """Translate a calibrated preset into ``textures.build_pbr_pattern`` parameters.
+
+    Only keys the pattern accepts are passed (``textures.pattern_params``), so the pattern is
+    driven by the preset's albedo and roughness band instead of its own demo defaults.
+    ``scale_m`` is forwarded only when the caller gave one: each pattern's own ``scale_m``
+    is its micro-feature size (0.4 mm anodizing grain, 1.5 mm brush lines), which is not the
+    preset's breakup size.
+    """
+    params = {}
+    if user_scale_m is not None:
+        params["scale_m"] = float(user_scale_m)
+    getter = getattr(tex, "pattern_params", None)
+    if getter is None:  # minimal stand-in module: only the SPEC-level scale_m contract
+        return params
+    try:
+        allowed = getter(pattern)
+    except (ValueError, KeyError):
+        return params
+    rgb = tuple(float(c) for c in base[:3])
+    mid = 0.5 * (rmin + rmax)
+
+    def val(name):
+        s = _find_socket(bsdf, name)
+        return None if s is None else s.default_value
+
+    if cls == "glass":
+        if "tint" in allowed:
+            params["tint"] = rgb
+        if "ior" in allowed and val("IOR") is not None:
+            params["ior"] = float(val("IOR"))
+        if "thin_wall" in allowed and val("Thin Wall") is not None:
+            params["thin_wall"] = bool(val("Thin Wall"))
+    elif "base_color" in allowed:
+        params["base_color"] = rgb
+    if "roughness_range" in allowed:
+        params["roughness_range"] = (float(rmin), float(rmax))
+    if "obsidian_roughness" in allowed:
+        params["obsidian_roughness"] = (float(rmin), float(rmax))
+    if "roughness" in allowed:
+        params["roughness"] = float(mid)
+    if "coat_weight" in allowed and val("Coat Weight") is not None:
+        params["coat_weight"] = float(val("Coat Weight"))
+    if "anisotropy" in allowed and val("Anisotropic") is not None:
+        params["anisotropy"] = float(val("Anisotropic"))
+    for key, sock in (("sheen_weight", "Sheen Weight"), ("sheen_roughness", "Sheen Roughness")):
+        if key in allowed and val(sock) is not None:
+            params[key] = float(val(sock))
+    if "sheen_tint" in allowed and val("Sheen Tint") is not None:
+        params["sheen_tint"] = tuple(float(c) for c in val("Sheen Tint")[:3])
+    if "emission_strength" in allowed and emission.get("strength") is not None:
+        params["emission_strength"] = float(emission["strength"])
+    if "crack_scale_m" in allowed and user_scale_m is not None:
+        params["crack_scale_m"] = params.pop("scale_m")
+    return {k: v for k, v in params.items() if k in allowed}
+
+
+def _build_material(name: str, spec: dict, preset: str, color=None, roughness=None,
+                    wear=0.0, smudge=0.0, dust=0.0, scale_m=None, **overrides):
+    if bpy is None:
+        raise RuntimeError("blendy.materials must run inside Blender.")
+    overrides = dict(overrides)
+    temp_k = overrides.pop("temp_k", None)
+    strength = overrides.pop("strength", None)
+    rrange = overrides.pop("roughness_range", None)
+    bump = float(overrides.pop("bump", spec.get("bump", 0.0)))
+    pattern = overrides.pop("pattern", spec.get("pattern"))
+    use_textures = bool(overrides.pop("use_textures", True))
+    cls = spec["cls"]
+    user_scale_m = None if scale_m is None else float(scale_m)
+    scale_m = user_scale_m if user_scale_m is not None else float(spec.get("scale_m", 0.1))
+
+    mat = bpy.data.materials.get(name)
+    if mat is None:
+        mat = bpy.data.materials.new(name)
+    tree = C.ensure_material_nodes(mat)  # never touches deprecated use_nodes
+    tree.nodes.clear()  # rebuild in place: assignments kept, no .001
+    out = tree.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (300, 0)
+    bsdf = tree.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.location = (0, 0)
+    tree.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    emission = dict(spec.get("emission") or {})
 
     # Roughness band (optionally re-centred on a requested roughness).
     rmin, rmax = rrange if rrange is not None else spec["roughness_range"]
@@ -482,7 +552,20 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
         half = 0.5 * (rmax - rmin)
         r = max(0.0, min(1.0, float(roughness)))
         rmin, rmax = max(0.0, r - half), min(1.0, r + half)
-    _set_input(bsdf, "Roughness", 0.5 * (rmin + rmax))
+
+    base = _apply_calibration(bsdf, spec, preset, color, overrides, emission, rmin, rmax)
+
+    # Procedural breakup from blendy.textures FIRST (it rebuilds the whole tree), seeded with
+    # the calibrated albedo / roughness band, then the preset calibration is re-applied on top
+    # so Specular Tint, Coat, IOR, Sheen, SSS and user overrides are never lost.
+    tex = _textures_module() if use_textures else None
+    source = "inline"
+    if tex is not None and pattern:
+        params = _texture_params(tex, pattern, cls, base, rmin, rmax, user_scale_m, emission, bsdf)
+        _call_tolerant(tex.build_pbr_pattern, mat, pattern, **params)
+        source = "textures"
+        bsdf = C.get_bsdf(mat)
+        base = _apply_calibration(bsdf, spec, preset, color, overrides, emission, rmin, rmax)
 
     # Emission (Blackbody-driven unless an explicit colour was given).
     if cls == "emissive":
@@ -503,7 +586,7 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
         emission["temp_k"] = t_k
 
     # Anisotropic brushing direction (radial around local Z: seam-free on turned parts).
-    if spec.get("tangent"):
+    if spec.get("tangent") and not bsdf.inputs["Tangent"].is_linked:
         tg = tree.nodes.new("ShaderNodeTangent")
         tg.location = (-280, -600)
         tg.direction_type = "RADIAL"
@@ -516,13 +599,7 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
         thin = bool(_find_socket(bsdf, "Thin Wall").default_value)
         mat.thickness_mode = "SLAB" if thin else "SPHERE"
 
-    # Procedural roughness breakup: blendy.textures when merged, inline network otherwise.
-    tex = _textures_module() if use_textures else None
-    source = "inline"
-    if tex is not None and pattern:
-        _call_tolerant(tex.build_pbr_pattern, mat, pattern, scale_m=scale_m)
-        source = "textures"
-        bsdf = C.get_bsdf(mat)
+    # Inline roughness breakup when blendy.textures did not drive Roughness.
     if not bsdf.inputs["Roughness"].is_linked:
         _inline_roughness_breakup(mat, bsdf, rmin, rmax, scale_m, bump=bump)
     if cls == "emissive" and emission.get("cracks") and not bsdf.inputs["Emission Strength"].is_linked:

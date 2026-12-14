@@ -90,26 +90,40 @@ _DIAG_SAMPLES = {"draft": 16, "review": 32, "final": 64}
 # Small numpy helpers
 # ---------------------------------------------------------------------------
 
-def _pct(a, q):
-    return float(np.percentile(a, q)) if len(a) else 0.0
+def _pct(a, q, w=None):
+    """Percentile ``q`` of ``a``; with weights ``w`` an area-weighted percentile (midpoint CDF,
+    identical to ``np.percentile`` for uniform weights up to interpolation)."""
+    a = np.asarray(a, dtype=np.float64)
+    if not len(a):
+        return 0.0
+    if w is None:
+        return float(np.percentile(a, q))
+    w = np.asarray(w, dtype=np.float64)
+    tot = float(w.sum())
+    if tot <= 0.0:
+        return float(np.percentile(a, q))
+    o = np.argsort(a, kind="stable")
+    cdf = (np.cumsum(w[o]) - 0.5 * w[o]) / tot
+    return float(np.interp(float(q) / 100.0, cdf, a[o]))
 
 
-def _summ(a, keys=("median", "p95", "max")):
+def _summ(a, keys=("median", "p95", "max"), w=None):
+    """Summary stats; ``median`` / ``pNN`` / ``mean`` are weighted by ``w`` when given."""
     a = np.asarray(a, dtype=np.float64)
     out = {}
     for k in keys:
         if not len(a):
             out[k] = None
         elif k == "median":
-            out[k] = float(np.median(a))
+            out[k] = _pct(a, 50.0, w)
         elif k == "mean":
-            out[k] = float(np.mean(a))
+            out[k] = float(np.average(a, weights=w)) if w is not None and np.sum(w) > 0 else float(np.mean(a))
         elif k == "min":
             out[k] = float(np.min(a))
         elif k == "max":
             out[k] = float(np.max(a))
         elif k.startswith("p"):
-            out[k] = _pct(a, float(k[1:]))
+            out[k] = _pct(a, float(k[1:]), w)
     return out
 
 
@@ -430,8 +444,9 @@ def analyze_uvs(obj, uv_layer=None, texture_size=2048, area_p95_limit=1.45,
     ``max(r, 1/r)`` with ``r = (A2D / sum A2D) / (A3D / sum A3D)``; Blender's display
     stretch ``1 - min(r, 1/r)``; signed-area flips; zero-area / out-of-[0,1] triangles;
     fixed-point rasterized overlap % and packing efficiency; texel density
-    ``sqrt(A2D) * texture_size / sqrt(A3D)`` px/m; UV island count. Percentiles are over
-    non-degenerate triangles. Returns ``make_verdict(fails, warns, stats)``.
+    ``sqrt(A2D) * texture_size / sqrt(A3D)`` px/m; UV island count. Medians / percentiles /
+    CV are 3D-area-weighted over non-degenerate triangles (tiny fillet slivers cannot outvote
+    the surface that actually shows the texture). Returns ``make_verdict(fails, warns, stats)``.
     """
     name = obj.name
     fails, warns = [], []
@@ -467,7 +482,7 @@ def analyze_uvs(obj, uv_layer=None, texture_size=2048, area_p95_limit=1.45,
     scale_issue()
 
     if g["uv"] is None:
-        want = f"UV layer {uv_layer!r}" if uv_layer is not None else "any UV layer"
+        want = f"UV layer {uv_layer!r}" if uv_layer is not None else "UV layer"
         fails.insert(0, {"code": "UV_MISSING", "object": name, "value": 0, "limit": ">=1",
                          "message": f"mesh has no {want}",
                          "fix": "B.smart_unwrap_and_pack(obj) (creates 'UVMap')"})
@@ -494,13 +509,22 @@ def analyze_uvs(obj, uv_layer=None, texture_size=2048, area_p95_limit=1.45,
     U = g["uv"]
     uv_bounds = [float(U[:, 0].min()), float(U[:, 0].max()), float(U[:, 1].min()), float(U[:, 1].max())]
     spill = max(0.0, -uv_bounds[0], uv_bounds[1] - 1.0, -uv_bounds[2], uv_bounds[3] - 1.0)
-    td_mean = float(td.mean()) if len(td) else 0.0
     w3 = t["a3"][v]
+    # Every distribution statistic is weighted by 3D surface area: a texture artifact is only
+    # as visible as the surface it covers, so hundreds of sub-millimetre fillet / ball-corner
+    # slivers must not outvote the faces that carry the texture.
+    if len(td) and w3.sum() > 0:
+        td_mean = float(np.average(td, weights=w3))
+        td_cv = float(np.sqrt(np.average((td - td_mean) ** 2, weights=w3)) / td_mean * 100.0) if td_mean > 0 else 0.0
+    else:
+        td_mean = float(td.mean()) if len(td) else 0.0
+        td_cv = float(td.std() / td_mean * 100.0) if td_mean > 0 else 0.0
 
     stats.update({
         "valid_tris": n_valid,
-        "angle_stretch": _summ(K),
-        "area_stretch": _summ(S),
+        "angle_stretch": _summ(K, w=w3),
+        "area_stretch": _summ(S, w=w3),
+        # Mirrors Blender's own UV-editor stretch display (a plain per-face mean): unweighted.
         "blender_area_distortion": _summ(Bl, ("mean", "p95", "max")),
         "flipped_tris": flipped, "flipped_pct": 100.0 * flipped / n,
         "zero_area_uv_tris": zero, "zero_area_pct_3d": zero_area_pct,
@@ -509,13 +533,14 @@ def analyze_uvs(obj, uv_layer=None, texture_size=2048, area_p95_limit=1.45,
         "overlap_pct": cov["overlap_pct"], "packing_efficiency": cov["packing_efficiency"],
         "raster_size": cov["raster_size"],
         "uv_area_sum": float(t["a2"][v].sum()),
+        "percentiles": "3d_area_weighted",
         "texel_density": {
-            "median": float(np.median(td)) if len(td) else 0.0,
+            "median": _pct(td, 50.0, w3) if len(td) else 0.0,
             "min": float(td.min()) if len(td) else 0.0,
             "max": float(td.max()) if len(td) else 0.0,
-            "area_weighted_mean": float((td * w3).sum() / w3.sum()) if len(td) and w3.sum() > 0 else 0.0,
-            "p05": _pct(td, 5), "p95": _pct(td, 95),
-            "cv_pct": float(td.std() / td_mean * 100.0) if td_mean > 0 else 0.0,
+            "area_weighted_mean": td_mean,
+            "p05": _pct(td, 5, w3), "p95": _pct(td, 95, w3),
+            "cv_pct": td_cv,
             "unit": "px/m",
         },
         "islands": n_islands,
@@ -571,10 +596,15 @@ def analyze_uvs(obj, uv_layer=None, texture_size=2048, area_p95_limit=1.45,
                       "message": f"{ov:.3f}% of covered UV pixels overlap",
                       "fix": "bpy.ops.uv.pack_islands(margin=0.015)"})
     if oob:
+        # blendy.geometry STRIP layouts tile on purpose (u wraps 0..1, v = metric arc length):
+        # outside [0,1] is the design there, so it is a warning (bake with uv_fit="ATLAS").
+        tiling = obj.get("blendy_uv_layout") == "STRIP"
         item = {"code": "UV_OUT_OF_BOUNDS", "object": name, "value": oob, "limit": 0,
-                "message": f"{oob} tris outside [0,1] (spill {spill:.3f})",
-                "fix": "B.smart_unwrap_and_pack(obj) (ignore if the texture tiles on purpose)"}
-        (fails if spill > _OOB_SIGNIFICANT else warns).append(item)
+                "message": f"{oob} tris outside [0,1] (spill {spill:.3f})"
+                           + (" - tiling STRIP layout" if tiling else ""),
+                "fix": ("rebuild with uv_fit='ATLAS' before baking" if tiling else
+                        "B.smart_unwrap_and_pack(obj) (ignore if the texture tiles on purpose)")}
+        (fails if spill > _OOB_SIGNIFICANT and not tiling else warns).append(item)
     if n_valid and cov["packing_efficiency"] < 35.0 and not oob:
         warns.append({"code": "UV_LOW_PACKING", "object": name,
                       "value": round(cov["packing_efficiency"], 2), "limit": 35.0,
@@ -885,6 +915,8 @@ def smart_unwrap_and_pack(obj, method="MINIMUM_STRETCH", angle_limit_deg=66.0,
         ts.use_uv_select_sync = True
 
         _run_uv_ops(obj, method, angle_limit_deg, island_margin, iterations)
+        if "blendy_uv_layout" in obj:  # re-packed into [0,1]^2: no longer a tiling strip
+            obj["blendy_uv_layout"] = "PACKED"
         after = analyze_uvs(obj)
         zs = after["stats"].get("zero_area_pct_3d", 0.0)
         if method != "SMART_PROJECT" and (zs > 5.0 or after["stats"].get("valid_tris", 0) == 0):

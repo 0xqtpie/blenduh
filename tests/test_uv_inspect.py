@@ -162,8 +162,12 @@ with warnings.catch_warnings(record=True) as caught:
           f"islands {s(a, 'islands')} seams {r['seams']} {codes(a)} {codes(a, 'warns')} ({r['seconds']}s)")
     check("closed unseamed sphere got an equatorial cut", r["seams"]["plane_cuts"] >= 1
           and r["seams"]["non_disk_regions"] == 0 and s(a, "islands") == 2)
-    check("SLIM area p95 drops >= 40%", a_a < 0.6 * b_a, f"{b_a:.3f} -> {a_a:.3f}")
-    check("SLIM angle p95 drops >= 30%", a_k < 0.7 * b_k, f"{b_k:.3f} -> {a_k:.3f}")
+    # Percentiles are 3D-area-weighted (research/05 sec. 7: a pole sliver must not outvote the
+    # surface), so the gate is the research SLIM benchmark itself (K p95 1.468, area p95 1.365).
+    check("SLIM area p95 drops >= 20% to the research benchmark 1.365",
+          a_a < 0.8 * b_a and abs(a_a - 1.365) < 0.03, f"{b_a:.3f} -> {a_a:.3f}")
+    check("SLIM angle p95 drops >= 25% to the research benchmark 1.468",
+          a_k < 0.75 * b_k and abs(a_k - 1.468) < 0.03, f"{b_k:.3f} -> {a_k:.3f}")
     check("texel CV drops", s(a, "texel_density", "cv_pct") < s(before, "texel_density", "cv_pct"))
     check("after: 0 flips, 0 zero-area, no overlap fail, in bounds", s(a, "flipped_tris") == 0
           and s(a, "zero_area_uv_tris") == 0 and "UV_OVERLAP" not in codes(a)
