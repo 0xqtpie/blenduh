@@ -499,6 +499,23 @@ def _edge_wear(g, radius=0.015, ao_distance=0.12, noise_scale_m=0.05, strength=0
     return wear, cavity
 
 
+def _metal_edge_mask(g, wear, radius=0.02):
+    """Smooth bevel-edge polish line for metals: no noise chips, no cavity grime.
+
+    Only the calibrated Bevel curvature term of ``_edge_wear``, mapped with a wide SMOOTHSTEP
+    over ``0.03-0.35 x`` the hard-edge maximum (measured 5.3.1: hard edges p99 ~1.0, smooth
+    pre-beveled edges ~0.12, flat faces 0) and scaled by ``0.35 + 0.65 * wear``. The
+    AO-inside thickness term is left out on purpose: on thin metal plates (< 2 * radius) it
+    flags whole flat faces, which is exactly the v1.1 blotching. Cycles-only (EEVEE's Bevel
+    is a pass-through: no wear)."""
+    geo = g.node("ShaderNodeNewGeometry")
+    bev = g.node("ShaderNodeBevel", samples=8, inputs={"Radius": float(radius)})
+    dotn = g.v("DOT_PRODUCT", _sock(bev.outputs, "Normal"), _sock(geo.outputs, "Normal"))
+    edge = g.mr(g.m("SUBTRACT", 1.0, dotn), 0.03 * _bevel_edge_max(radius),
+                0.35 * _bevel_edge_max(radius), interp="SMOOTHSTEP")
+    return g.m("MULTIPLY", edge, 0.35 + 0.65 * min(1.0, max(0.0, float(wear))), clamp=True)
+
+
 def add_edge_wear_mask(mat, radius=0.015, ao_distance=0.12, noise_scale_m=0.05, strength=0.6,
                        return_cavity=False):
     """Build a chipped edge-wear mask and return its float ``[0..1]`` output socket.
@@ -532,6 +549,12 @@ def add_imperfections(mat, wear=0.0, smudge=0.0, dust=0.0, scale_m=0.1, wear_col
     * ``dust`` (0..1): a desaturated matte layer on up-facing surfaces (world normal Z > 0.65),
       broken up by noise, pulls Roughness toward 0.85.
 
+    Metallic surfaces (``Metallic`` > 0.5) get clean-metal versions instead, never blotches:
+    ``wear`` is a smooth (chip-free, Cycles Bevel) edge mask that brightens Base Color toward
+    the bare-metal Specular Tint and polishes roughness slightly (up to ``-0.04``), no bump;
+    ``smudge`` is smooth multi-scale (>= 8 cm) low-contrast noise of ``+/-0.05 * smudge``
+    on Roughness only.
+
     ``scale_m`` is the base feature size in metres. Returns ``{"bsdf", "wear", "smudge",
     "dust"}`` with the mask sockets (None for disabled layers).
     """
@@ -550,8 +573,18 @@ def add_imperfections(mat, wear=0.0, smudge=0.0, dust=0.0, scale_m=0.1, wear_col
         normal = g.take_input(bsdf, "Normal")
     height = None
     v = _mapping(g, "OBJECT", (1.0, 1.0, 1.0))[2] if (smudge > 0.0 or dust > 0.0) else None
+    metallic = float(_sock(bsdf.inputs, "Metallic").default_value) > 0.5
 
-    if wear > 0.0:
+    if metallic and wear > 0.0 and wear_color is None:
+        mask = _metal_edge_mask(g, wear)
+        # Bare metal under the finish: the conductor's edge (F82) Specular Tint, slightly
+        # dimmed so a default white tint never paints chalky edges.
+        bare = tuple(min(1.0, max(0.0, 0.95 * float(c)))
+                     for c in _sock(bsdf.inputs, "Specular Tint").default_value[:3]) + (1.0,)
+        color = g.mixc(g.m("MULTIPLY", mask, 0.45), color, bare)
+        rough = g.m("MULTIPLY_ADD", mask, -0.04, rough, clamp=True)
+        result["wear"] = mask
+    elif wear > 0.0:
         mask, _cav = _edge_wear(g, radius=0.015, ao_distance=0.12,
                                 noise_scale_m=max(0.01, scale_m * 0.5), strength=wear)
         if wear_color is not None:
@@ -564,7 +597,15 @@ def add_imperfections(mat, wear=0.0, smudge=0.0, dust=0.0, scale_m=0.1, wear_col
         height = g.m("SUBTRACT", 1.0, mask)
         result["wear"] = mask
 
-    if smudge > 0.0:
+    if metallic and smudge > 0.0:
+        big = max(scale_m * 6.0, 0.35)
+        low = g.fac(g.noise(v, big, detail=1.0, rough=0.4))
+        mid = g.fac(g.noise(g.v("ADD", v, (7.1, 3.3, 1.9)), max(scale_m * 2.0, 0.08), detail=1.0, rough=0.4))
+        s = g.wsum((low, 0.65), (mid, 0.35))
+        signed = g.mr(s, 0.15, 0.85, -1.0, 1.0)
+        rough = g.m("MULTIPLY_ADD", signed, 0.05 * smudge, rough, clamp=True)
+        result["smudge"] = s
+    elif smudge > 0.0:
         low = g.fac(g.noise(v, scale_m * 6.0, detail=3.0, rough=0.5))
         mid = g.fac(g.noise(v, scale_m * 0.6, detail=4.0, rough=0.6))
         s = g.wsum((low, 0.6), (mid, 0.4))
@@ -994,6 +1035,9 @@ def _b_frosted_glass(g, bsdf, P):
             "masks": {"smudge": smudge}}
 
 
+_HAIRLINE_STRENGTH = 0.25  # obsidian_magma secondary hairline heat vs. the primary fissures
+
+
 def _b_obsidian_magma(g, bsdf, P):
     cs = float(P["crack_scale_m"])
     width = float(P["crack_width"])
@@ -1013,26 +1057,29 @@ def _b_obsidian_magma(g, bsdf, P):
     d = _sock(big.outputs, "Distance")
     w_var = g.mr(g.fac(g.noise(v, cs * 0.6, detail=3.0, rough=0.5)), 0.3, 0.7, 0.35 * width, 1.25 * width)
     crack = g.mr(d, 0.0, w_var, 1.0, 0.0, interp="SMOOTHSTEP")
-    core = g.mr(d, 0.0, g.m("MULTIPLY", w_var, 0.35), 1.0, 0.0, interp="SMOOTHSTEP")
-    # Secondary hairline cracks on a finer, differently warped lattice, in branching patches.
+    core = g.mr(d, 0.0, g.m("MULTIPLY", w_var, 0.3), 1.0, 0.0, interp="SMOOTHSTEP")
+    # Secondary hairlines: a coarser (cs / 2.2), differently warped lattice, only in sparse
+    # isolated patches and at HAIRLINE_STRENGTH (25%) of the primary heat: thin dim veins that
+    # never compete with the bold macro fissures (v1.1's 45% / cs / 2.7 read as busy marbling).
     vw2 = g.v("ADD", vw, g.v("SCALE", g.v("SUBTRACT", warp_b, (0.5, 0.5, 0.5)), scale=cs * 0.5))
-    small = g.voronoi(vw2, cs / 2.7, "DISTANCE_TO_EDGE")
-    patches = g.mr(g.fac(g.noise(v, cs * 0.9, detail=2.0, rough=0.5)), 0.42, 0.62)
-    hair = g.m("MULTIPLY", g.mr(_sock(small.outputs, "Distance"), 0.0, width * 0.3, 1.0, 0.0,
-                                interp="SMOOTHSTEP"), g.m("MULTIPLY", patches, 0.45))
+    small = g.voronoi(vw2, cs / 2.2, "DISTANCE_TO_EDGE")
+    patches = g.mr(g.fac(g.noise(v, cs * 1.2, detail=2.0, rough=0.5)), 0.56, 0.70)
+    hair = g.m("MULTIPLY", g.mr(_sock(small.outputs, "Distance"), 0.0, width * 0.22, 1.0, 0.0,
+                                interp="SMOOTHSTEP"), g.m("MULTIPLY", patches, _HAIRLINE_STRENGTH))
     heat_var = g.mr(g.fac(g.noise(v, cs * 1.5, detail=3.0, rough=0.5)), 0.3, 0.7, 0.4, 1.0)
     heat = g.m("MULTIPLY", g.wsum((crack, 0.5), (core, 0.5), (hair, 1.0)), heat_var, clamp=True)
-    # Deep crimson -> molten orange -> hot amber; strength stays low enough that AgX keeps hue.
+    # Deep crimson -> molten orange -> fiery amber-orange; the hottest stop keeps G <= 0.42 R
+    # so AgX never rolls the widest cores off to white.
     glow = g.ramp(heat, [(0.0, (0.85, 0.02, 0.0)), (0.55, (1.0, 0.22, 0.01)),
-                         (1.0, (1.0, 0.48, 0.04))])
+                         (1.0, (1.0, 0.42, 0.03))])
     plate_r = g.mr(g.fac(g.noise(v, cs * 0.5, detail=3.0, rough=0.5)), 0.3, 0.7, rlo, rhi)
     crack_any = g.m("MAXIMUM", crack, hair)
     # Only the crusted crack cores go rough; the soft glow tail must not haze the glass plates.
     rough = g.mixf(g.mr(crack_any, 0.3, 0.9), plate_r, 0.75)
     col = g.mixc(crack_any, P["base_color"], (0.03, 0.02, 0.017))
-    # Subtle conchoidal (shell-fracture) ripples on the glassy plates.
+    # Faint conchoidal (shell-fracture) ripples: plates stay ultra-clean glass, never marbled.
     conch = g.fac(g.noise(v, cs * 0.3, detail=2.0, rough=0.4, distortion=0.6))
-    n_micro = g.bump(conch, 0.08, 0.002)
+    n_micro = g.bump(conch, 0.04, 0.002)
     height = g.m("SUBTRACT", 0.0, crack_any)
     normal = g.bump(height, 0.6, 0.004, normal=n_micro)
     strength = g.m("MULTIPLY", heat, float(P["emission_strength"]))
@@ -1041,7 +1088,7 @@ def _b_obsidian_magma(g, bsdf, P):
     g.set(bsdf, "Roughness", rough)
     g.set(bsdf, "IOR", 1.52)
     g.set(bsdf, "Coat Weight", coat)
-    g.set(bsdf, "Coat Roughness", 0.03)
+    g.set(bsdf, "Coat Roughness", 0.02)
     g.set(bsdf, "Coat IOR", 1.52)
     g.set(bsdf, "Emission Color", glow)
     g.set(bsdf, "Emission Strength", strength)
@@ -1131,10 +1178,11 @@ _PATTERNS = {
     "frosted_glass": (_b_frosted_glass, {
         "roughness": 0.32, "ior": 1.5, "thin_wall": False, "tint": (0.92, 0.95, 0.95),
         "scale_m": 0.0004}),
+    # v2.0: bold macro tectonic plates (0.16 m) split by wider primary fissures (0.08).
     "obsidian_magma": (_b_obsidian_magma, {
-        "crack_scale_m": 0.12, "crack_width": 0.06, "emission_strength": 2.8,
-        "obsidian_roughness": (0.03, 0.08), "base_color": (0.003, 0.003, 0.004),
-        "coat_weight": 0.85}),
+        "crack_scale_m": 0.16, "crack_width": 0.08, "emission_strength": 2.8,
+        "obsidian_roughness": (0.025, 0.06), "base_color": (0.002, 0.002, 0.003),
+        "coat_weight": 0.9}),
     "uv_dot_grid": (_b_uv_dot_grid, {
         "coords": "UV", "base_color": (0.80, 0.79, 0.76), "dot_color": "#1d3f9b",
         "repeat_u": 12.0, "repeat_v": 12.0, "dot_radius": 0.28, "coat_weight": 1.0,

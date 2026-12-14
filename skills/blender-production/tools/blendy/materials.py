@@ -182,10 +182,11 @@ MATERIAL_PRESETS: dict[str, dict] = {
                    "IOR": 1.49, "Coat Weight": 0.60, "Coat Roughness": 0.02, "Coat IOR": 1.50},
         "roughness_range": (0.03, 0.12), "bump": 0.0,
     },
+    # v2.0: Transmission 1.0 (v1.1's 0.96 left a 4% diffuse base that hazed backlit glazing milky).
     "clear_glass": {  # architectural glazing: thin wall, shadow rays pass (light pools outside)
         "cls": "glass", "props": _MG, "pattern": None, "scale_m": 0.05,
         "inputs": {"Base Color": (0.984, 0.995, 0.995), "Metallic": 0.0, "Roughness": 0.012,
-                   "IOR": 1.48, "Transmission Weight": 0.96, "Thin Wall": True,
+                   "IOR": 1.48, "Transmission Weight": 1.0, "Thin Wall": True,
                    "Transmission Dispersion Scale": 0.35, "Transmission Dispersion Abbe Number": 58.6},
         "roughness_range": (0.008, 0.016), "bump": 0.0, "shadow_transparent": True,
     },
@@ -202,11 +203,13 @@ MATERIAL_PRESETS: dict[str, dict] = {
         "roughness_range": (0.14, 0.24), "bump": 0.0,
         "emission": {"temp_k": 3000.0, "strength": 2.5},
     },
+    # v2.0: bold macro tectonic plates (0.16 m fracture network, wide primary fissures, sparse
+    # 25% hairlines) on ultra-clean glossy glass (v1.1 read as busy surface marbling).
     "obsidian_magma": {  # jet-black volcanic glass, warped crimson -> amber molten fissures
-        "cls": "emissive", "props": _MG, "pattern": "obsidian_magma", "scale_m": 0.12,
-        "inputs": {"Base Color": (0.003, 0.003, 0.004), "Metallic": 0.0, "Roughness": 0.05,
-                   "IOR": 1.52, "Coat Weight": 0.85, "Coat Roughness": 0.03, "Coat IOR": 1.52},
-        "roughness_range": (0.03, 0.08), "bump": 0.05, "albedo_floor": 0.003,
+        "cls": "emissive", "props": _MG, "pattern": "obsidian_magma", "scale_m": 0.16,
+        "inputs": {"Base Color": (0.002, 0.002, 0.003), "Metallic": 0.0, "Roughness": 0.04,
+                   "IOR": 1.52, "Coat Weight": 0.9, "Coat Roughness": 0.02, "Coat IOR": 1.52},
+        "roughness_range": (0.025, 0.06), "bump": 0.05, "albedo_floor": 0.002,
         "emission": {"temp_k": 1400.0, "strength": 2.8, "cracks": True},
     },
 }
@@ -766,6 +769,16 @@ _STUDIO_GAIN = 2.0 ** -1.5
 # a true low-key studio where glossy black stays black and only the silhouette rims light.
 _RIM_GAIN = 2.0 ** -1.8
 _RIM_WORLD_STRENGTH = 0.015
+# v2.0 soft-gradient strips: the radial falloff keeps the strip's centre-line radiance and
+# fades to 0 at its ends, so watts are raised to keep the rim highlights' peak and length.
+_RIM_GRADIENT_GAIN = 1.6
+# v2.0 overhead sheen card (softbox_product): a large gradient card placed where flat
+# horizontal top plates mirror the camera, so anodized / brushed tops read silver, not black.
+_SHEEN_WATTS = 40.0  # = v1.1 overhead disk watts: same diffuse fill, now on the mirror ray
+_SHEEN_SIZE = (1.8, 1.1)     # x subject diag: long side horizontal
+_SHEEN_DIST = 2.3            # x subject diag, from the top-plate centre
+_SHEEN_ELEVATION = (6.0, 65.0)
+_SHEEN_DEFAULT_CAM_EL = 20.0  # assumed product camera elevation when the scene has no camera
 
 
 def _subject_objects(subject):
@@ -848,8 +861,11 @@ def _add_light(coll, name, kind, location, target, energy, kelvin=None, color=No
     return ob
 
 
-def _link_to_subject(light_obj, objs, prefix):
-    """Light linking on the light OBJECT (5.x): this light only illuminates ``objs``."""
+def _link_to_subject(light_obj, objs, prefix, blockers=False):
+    """Light linking on the light OBJECT (5.x): this light only illuminates ``objs``.
+
+    ``blockers=True`` also sets shadow linking (``blocker_collection``): only ``objs`` cast
+    shadows from this light, so a backdrop wall between it and the hero cannot occlude it."""
     if not objs:
         return None
     cname = f"{prefix}{light_obj.name[len(prefix):]}_Receivers"
@@ -861,9 +877,84 @@ def _link_to_subject(light_obj, objs, prefix):
         if o.name not in coll.objects:
             coll.objects.link(o)
     light_obj.light_linking.receiver_collection = coll
+    if blockers:
+        light_obj.light_linking.blocker_collection = coll
     for item in coll.collection_objects:
         item.light_linking.link_state = "INCLUDE"
     return coll
+
+
+def _gradient_softbox(light_obj, inner: float = 0.0, outer: float = 1.0):
+    """Give an AREA light a soft radial studio falloff (Cycles light node tree).
+
+    ``Geometry.Parametric`` is the (u, v) position on the area light in 0..1, so
+    ``r = |2 * (u, v) - 1|`` is 0 at the centre and 1 at the edge midpoints. Emission
+    Strength = SMOOTHSTEP map of ``r`` from ``inner`` (1.0) to ``outer`` (0.0): a smooth
+    centre-to-edge gradient instead of a hard uniform white rectangle in reflections.
+    Rebuild-safe (previous ``Blendy_Grad*`` nodes are replaced). EEVEE ignores light node
+    trees and shows the uniform card. Returns the MapRange node."""
+    ld = light_obj.data
+    tree = C.ensure_light_nodes(ld)
+    nodes, link = tree.nodes, tree.links.new
+    for n in [n for n in nodes if n.name.startswith("Blendy_Grad")]:
+        nodes.remove(n)
+    em = next((n for n in nodes if n.bl_idname == "ShaderNodeEmission"), None)
+    if em is None:
+        em = nodes.new("ShaderNodeEmission")
+    out = next((n for n in nodes if n.bl_idname == "ShaderNodeOutputLight"), None)
+    if out is None:
+        out = nodes.new("ShaderNodeOutputLight")
+    if not out.inputs["Surface"].is_linked:
+        link(em.outputs["Emission"], out.inputs["Surface"])
+    geo = nodes.new("ShaderNodeNewGeometry")
+    geo.name = "Blendy_GradGeometry"
+    geo.location = (em.location.x - 800, em.location.y)
+    ctr = nodes.new("ShaderNodeVectorMath")
+    ctr.name = "Blendy_GradCentre"
+    ctr.operation = "MULTIPLY_ADD"
+    ctr.location = (em.location.x - 600, em.location.y)
+    ctr.inputs[1].default_value = (2.0, 2.0, 0.0)
+    ctr.inputs[2].default_value = (-1.0, -1.0, 0.0)
+    ln = nodes.new("ShaderNodeVectorMath")
+    ln.name = "Blendy_GradRadius"
+    ln.operation = "LENGTH"
+    ln.location = (em.location.x - 400, em.location.y)
+    mr = nodes.new("ShaderNodeMapRange")
+    mr.name = "Blendy_GradFalloff"
+    mr.data_type = "FLOAT"
+    mr.interpolation_type = "SMOOTHSTEP"
+    mr.clamp = True
+    mr.location = (em.location.x - 200, em.location.y)
+    mr.inputs["From Min"].default_value = float(inner)
+    mr.inputs["From Max"].default_value = float(outer)
+    mr.inputs["To Min"].default_value = 1.0
+    mr.inputs["To Max"].default_value = 0.0
+    link(geo.outputs["Parametric"], ctr.inputs[0])
+    link(ctr.outputs["Vector"], ln.inputs[0])
+    link(ln.outputs["Value"], mr.inputs["Value"])
+    link(mr.outputs["Result"], em.inputs["Strength"])
+    light_obj["blendy_gradient"] = (float(inner), float(outer))
+    return mr
+
+
+def _sheen_card_direction(scene, top_point):
+    """Unit vector from the top-plate centre to where the camera's mirror ray leaves it.
+
+    A flat horizontal plate mirrors the camera ray ``d`` to ``(d.x, d.y, -d.z)``; the card is
+    centred on that ray (elevation clamped to ``_SHEEN_ELEVATION`` so it stays an overhead
+    card). Without a scene camera a ``_SHEEN_DEFAULT_CAM_EL`` product camera on -Y is assumed."""
+    el = math.radians(_SHEEN_DEFAULT_CAM_EL)
+    horiz = Vector((0.0, 1.0, 0.0))
+    cam = getattr(scene, "camera", None)
+    if cam is not None:
+        d = Vector(top_point) - cam.matrix_world.translation
+        h = Vector((d.x, d.y, 0.0))
+        if h.length > 1e-6:
+            horiz = h.normalized()
+            el = math.atan2(max(-d.z, 0.0), h.length)
+    lo, hi = (math.radians(a) for a in _SHEEN_ELEVATION)
+    el = max(lo, min(hi, el))
+    return Vector((horiz.x * math.cos(el), horiz.y * math.cos(el), math.sin(el)))
 
 
 def _negative_fill(coll, name, location, target, size_xy):
@@ -983,13 +1074,14 @@ def _polar(center, k, az_deg, dist, z):
 
 
 def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset, coll_name,
-               prefix, options):
+               prefix, options, preserve_exposure=False):
     center, diag, lo, hi = _subject_frame(objs)
     k = diag / _REF_DIAG
     w = k * k  # watts scale with subject size squared (irradiance at subject constant)
     coll = C.ensure_collection(coll_name)
     removed = _remove_rig(prefix)
     lights, receivers, sky = [], [], None
+    kept_exposure = float(scene.view_settings.exposure)
     fill_ratio = 2.0 ** (-float(key_fill_stops))
     az = float(key_azimuth)
     P = prefix
@@ -1005,13 +1097,22 @@ def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset
                           spread_deg=140.0)
         rim = _add_light(coll, P + "Rim", "AREA", _polar(center, k, -(az + 105.0), 2.72, 1.4), center,
                          160.0 * w, kelvin=6500, size=0.25 * k, size_y=2.0 * k, spread_deg=35.0)
-        top = _add_light(coll, P + "Top", "AREA", center + Vector((0.0, 0.2 * k, 2.6 * k)), center,
-                         40.0 * w, kelvin=5600, size=2.5 * k, shape="DISK", spread_deg=90.0)
+        # v2.0 overhead grazing sheen card: a big soft-gradient card on the camera's mirror ray
+        # off flat top plates, hero-linked so the backdrop stays dark (v1.1's overhead disk sat
+        # straight above, outside that mirror ray, so flat anodized tops reflected black).
+        top_pt = Vector((center.x, center.y, hi.z))
+        card_dir = _sheen_card_direction(scene, top_pt)
+        top = _add_light(coll, P + "Top", "AREA", top_pt + card_dir * (_SHEEN_DIST * k), top_pt,
+                         _SHEEN_WATTS * w * float(options.get("sheen_strength", 1.0)), kelvin=5600,
+                         size=_SHEEN_SIZE[0] * k, size_y=_SHEEN_SIZE[1] * k, spread_deg=100.0)
+        _gradient_softbox(top, inner=0.0, outer=1.0)
+        top["blendy_role"] = "sheen_card"
         flag = _negative_fill(coll, P + "NegFill", _polar(center, k, -(az + 120.0), 2.5, 0.2), center,
                               (1.6 * k, 2.0 * k))
-        rc = _link_to_subject(rim, objs, P)
-        if rc is not None:
-            receivers.append(rc)
+        for L, block in ((rim, False), (top, True)):
+            rc = _link_to_subject(L, objs, P, blockers=block)
+            if rc is not None:
+                receivers.append(rc)
         lights += [key, fill, rim, top, flag]
         _world_studio_split(scene, light_strength=float(options.get("dome_strength", 0.2)))
         world_kind = "studio_split"
@@ -1022,17 +1123,22 @@ def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset
         # ~28 / ~22 deg): on glossy black glass their reflections land on the silhouette (a
         # light at azimuth a mirrors at ~a/2 from the view axis), so the centre stays jet-black.
         w = w * _RIM_GAIN
+        g_rim = _RIM_GRADIENT_GAIN
         split = bool(options.get("split", True))
         rim_a = _add_light(coll, P + "RimCool", "AREA", _polar(center, k, 130.0, 2.55, 1.36), center,
-                           500.0 * w, kelvin=None if split else 6500,
+                           500.0 * w * g_rim, kelvin=None if split else 6500,
                            color=(0.10, 0.75, 1.0) if split else None,
                            size=0.18 * k, size_y=2.0 * k, spread_deg=45.0)
         rim_b = _add_light(coll, P + "KickerWarm", "AREA", _polar(center, k, -130.0, 2.55, 1.03), center,
-                           450.0 * w, kelvin=2200 if split else 6500,
+                           450.0 * w * g_rim, kelvin=2200 if split else 6500,
                            size=0.18 * k, size_y=2.0 * k, spread_deg=45.0)
         key = _add_light(coll, P + "Key", "AREA", _polar(center, k, az + 30.0, 2.2, 0.25), center,
-                         15.0 * w, kelvin=4200, size=1.2 * k, size_y=0.8 * k, spread_deg=50.0)
+                         15.0 * w * g_rim, kelvin=4200, size=1.2 * k, size_y=0.8 * k, spread_deg=50.0)
+        # v2.0: soft centre-to-edge studio gradients on all three cards (v1.1's hard uniform
+        # white rectangles read as pasted-on panels in glossy black volcanic glass).
+        _gradient_softbox(key, inner=0.0, outer=1.0)
         for L in (rim_a, rim_b):
+            _gradient_softbox(L, inner=0.0, outer=1.0)
             rc = _link_to_subject(L, objs, P)
             if rc is not None:
                 receivers.append(rc)
@@ -1081,7 +1187,8 @@ def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset
     else:
         raise KeyError(f"Unknown light rig {preset!r}. Valid: {list(LIGHT_RIG_PRESETS)}")
 
-    scene.view_settings.exposure = float(exposure) + float(exposure_offset)
+    base_exposure = kept_exposure if preserve_exposure else float(exposure)
+    scene.view_settings.exposure = base_exposure + float(exposure_offset)
     scene["blendy_light_rig"] = preset
     return {
         "preset": preset,
@@ -1091,6 +1198,8 @@ def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset
         "world_kind": world_kind,
         "sky": sky,
         "exposure": scene.view_settings.exposure,
+        "exposure_preserved": bool(preserve_exposure),
+        "preset_exposure": float(exposure),
         "subject": [o.name for o in objs],
         "subject_bounds": (tuple(lo), tuple(hi)),
         "center": tuple(center),
@@ -1102,14 +1211,16 @@ def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset
 
 
 def light_rig(preset: str, subject=None, key_azimuth: float = 40.0, key_fill_stops: float = 2.0,
-              exposure_offset: float = 0.0, collection: str = "LIGHTS", **options) -> dict:
+              exposure_offset: float = 0.0, collection: str = "LIGHTS", preserve_exposure: bool = False,
+              **options) -> dict:
     """Build a physically calibrated lighting rig around ``subject``.
 
     Presets: ``softbox_product`` (4800 K key, cool fill ``key_fill_stops`` under, hero-linked
-    rim strip, overhead disk, negative-fill flag, split studio world), ``dramatic_rim``
-    (low-key studio, world 0.015: narrow linked teal/orange grazing rims at +/-130 deg that
-    keep glossy black glass jet-black in the centre + dim raking key; ``split=False`` for
-    neutral), ``window_light`` (warm raking sun + big window softbox + cool bounce),
+    rim strip, hero-linked overhead soft-gradient sheen card on the camera's mirror ray off flat
+    top plates so anodized / brushed tops read silver, negative-fill flag, split studio world),
+    ``dramatic_rim`` (low-key studio, world 0.015: narrow linked teal/orange soft-gradient
+    grazing rims at +/-130 deg that keep glossy black glass jet-black in the centre + dim
+    raking key; ``split=False`` for neutral), ``window_light`` (warm raking sun + big window softbox + cool bounce),
     ``daylight_arch`` / ``golden_hour`` / ``blue_hour`` (``MULTIPLE_SCATTERING`` sky at
     48 / 5 / -5.5 deg with calibrated exposure -4.3 / -3.0 / +0.6; blue hour is deep navy
     twilight, ozone 2.2) and ``night_practical`` (deep-blue night +
@@ -1117,8 +1228,11 @@ def light_rig(preset: str, subject=None, key_azimuth: float = 40.0, key_fill_sto
     (``subject`` may be an object, a list, or None -> ``hero_objects()`` -> 1 m cube).
     Re-running replaces the previous ``BlendyLight_*`` rig. ``key_azimuth`` is measured
     from the camera side (-Y) toward camera-left; sky sun rotation follows it.
-    Options: ``sun_rotation_deg``, ``sun_elevation_deg``, ``dome_strength``, ``split``,
-    ``world_strength`` (dramatic_rim).
+    Gradient cards use Cycles light node trees (EEVEE shows them as uniform cards).
+    ``preserve_exposure=True`` keeps the scene's current view exposure (+ ``exposure_offset``)
+    instead of resetting it to the preset baseline.
+    Options: ``sun_rotation_deg``, ``sun_elevation_deg``, ``dome_strength``,
+    ``sheen_strength`` (softbox_product), ``split``, ``world_strength`` (dramatic_rim).
     """
     key = (preset or "").lower()
     if key not in LIGHT_RIG_PRESETS:
@@ -1127,7 +1241,7 @@ def light_rig(preset: str, subject=None, key_azimuth: float = 40.0, key_fill_sto
     prefix = options.pop("_prefix", _LIGHT_PREFIX)
     objs = _subject_objects(subject)
     return _build_rig(scene, key, objs, key_azimuth, key_fill_stops, exposure_offset, collection,
-                      prefix, options)
+                      prefix, options, preserve_exposure=bool(preserve_exposure))
 
 
 # ---------------------------------------------------------------------------

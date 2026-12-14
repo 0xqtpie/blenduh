@@ -289,12 +289,27 @@ with warnings.catch_warnings(record=True) as caught:
           and len({round(v.inputs["Scale"].default_value, 4) for v in vors}) == 2)
     ramp = next(n for n in mag_tree.nodes if n.bl_idname == "ShaderNodeValToRGB")
     els = [tuple(round(c, 3) for c in e.color[:3]) for e in ramp.color_ramp.elements]
-    check("obsidian_magma: crimson -> molten orange -> amber ramp",
-          els == [(0.85, 0.02, 0.0), (1.0, 0.22, 0.01), (1.0, 0.48, 0.04)], str(els))
-    check("obsidian_magma: jet-black coated glass, emission 2.8",
+    check("obsidian_magma: crimson -> molten orange -> fiery amber-orange ramp (G <= 0.42 R at the top)",
+          els == [(0.85, 0.02, 0.0), (1.0, 0.22, 0.01), (1.0, 0.42, 0.03)], str(els))
+    check("v2.0 obsidian_magma: jet-black (0.002, 0.002, 0.003) glass, coat 0.9 @ 0.02, emission 2.8",
           T.pattern_params("obsidian_magma")["emission_strength"] == 2.8
-          and max(T.pattern_params("obsidian_magma")["base_color"]) <= 0.004
-          and abs(b.inputs["IOR"].default_value - 1.52) < 1e-6 and abs(b.inputs["Coat Weight"].default_value - 0.85) < 1e-6)
+          and T.pattern_params("obsidian_magma")["base_color"] == (0.002, 0.002, 0.003)
+          and abs(b.inputs["IOR"].default_value - 1.52) < 1e-6 and abs(b.inputs["Coat Weight"].default_value - 0.9) < 1e-6
+          and abs(b.inputs["Coat Roughness"].default_value - 0.02) < 1e-6)
+    mp_ = T.pattern_params("obsidian_magma")
+    check("v2.0 obsidian_magma: bold macro fracture network (0.14-0.18 m plates, wider 0.08 fissures, "
+          "plates roughness 0.025-0.06)",
+          0.14 <= mp_["crack_scale_m"] <= 0.18 and mp_["crack_width"] >= 0.08
+          and tuple(mp_["obsidian_roughness"]) == (0.025, 0.06), str(mp_))
+    vscales = sorted(v.inputs["Scale"].default_value for v in vors)
+    # Fresh build: the masks in built[] point into a tree the idempotency rebuild has freed.
+    hair_sock = T.build_pbr_pattern(bpy.data.materials.new("T_magma_struct"), "obsidian_magma")["masks"]["hairline"]
+    hair_gain = [n for n in [hair_sock.node] + upstream(hair_sock.node.inputs[1])
+                 if n.bl_idname == "ShaderNodeMath" and n.operation == "MULTIPLY"
+                 and not n.inputs[1].is_linked and abs(n.inputs[1].default_value - 0.25) < 1e-6]
+    check("v2.0 obsidian_magma: sparse secondary hairlines at 25% strength on a cs/2.2 lattice",
+          T._HAIRLINE_STRENGTH == 0.25 and len(hair_gain) == 1 and abs(vscales[1] / vscales[0] - 2.2) < 1e-3,
+          f"scales {vscales} gain nodes {len(hair_gain)}")
     an_tree = built["anodized_grain"][0].node_tree
     an_bump = [n for n in an_tree.nodes if n.bl_idname == "ShaderNodeBump"]
     ap = T.pattern_params("anodized_grain")
@@ -513,8 +528,8 @@ with warnings.catch_warnings(record=True) as caught:
                   float(vals.min()) <= 0.06 and float(vals.max()) >= 0.82,
                   f"min {vals.min():.3f} max {vals.max():.3f}")
         if name == "obsidian_magma":
-            check("obsidian_magma: glossy plates (roughness 0.03-0.08)",
-                  0.029 <= float(np.percentile(vals, 5)) and float(np.percentile(vals, 40)) <= 0.085,
+            check("v2.0 obsidian_magma: ultra-clean glossy plates (roughness 0.025-0.06)",
+                  0.024 <= float(np.percentile(vals, 5)) and float(np.percentile(vals, 40)) <= 0.062,
                   f"p5 {np.percentile(vals, 5):.3f} p40 {np.percentile(vals, 40):.3f}")
         if name == "anodized_grain":
             check("anodized_grain: smooth satin band (roughness p1..p99 inside 0.24-0.33)",
@@ -545,6 +560,85 @@ with warnings.catch_warnings(record=True) as caught:
     check("dust absent on vertical surfaces", float(side_vals.mean()) < 0.02 and side_vals.size > 500,
           f"side mean {side_vals.mean():.4f} ({side_vals.size} px)")
     cube.hide_render = False
+
+    print("== 8b. v2.0: bold obsidian_magma fissures, clean metallic wear / smudge")
+    # Default (real-world) obsidian_magma on a 1.5 m plane: big plates, bold primary fissures,
+    # sparse dim hairlines (v1.1 read as dense busy marbling).
+    plane.rotation_euler = (0.0, 0.0, 0.0)
+    plane.scale = (5.0, 5.0, 1.0)
+    plane.hide_render = False
+    cube.hide_render = True
+    m_mag = bpy.data.materials.new("T_magma_v2")
+    mres = T.build_pbr_pattern(m_mag, "obsidian_magma")
+    set_material(plane, m_mag)
+    crack_v = probe(m_mag, mres["masks"]["crack"], "magma_crack", res=160)
+    hair_v = probe(m_mag, mres["masks"]["hairline"], "magma_hair", res=160)
+    heat_v = probe(m_mag, mres["masks"]["heat"], "magma_heat", res=160)
+    prim = float((crack_v > 0.5).mean())
+    plates = float((heat_v < 0.02).mean())
+    hair_cov = float((hair_v > 0.05).mean())
+    print(f"     magma v2: primary fissures {prim * 100:.1f}%  plates {plates * 100:.1f}%  "
+          f"hairline cover {hair_cov * 100:.1f}%  hairline max {hair_v.max():.3f}")
+    check("v2.0 obsidian_magma: dramatic black plates dominate (>= 55% of the surface)", plates >= 0.55,
+          f"{plates:.3f}")
+    check("v2.0 obsidian_magma: bold primary fissures (5-30% coverage)", 0.05 <= prim <= 0.30, f"{prim:.3f}")
+    check("v2.0 obsidian_magma: hairlines dim (<= 25%) and sparse (< 6% coverage)",
+          float(hair_v.max()) <= 0.25 + 1e-3 and hair_cov < 0.06, f"max {hair_v.max():.3f} cover {hair_cov:.3f}")
+    plane.scale = (1.0, 1.0, 1.0)
+    plane.hide_render = True
+    cube.hide_render = False
+
+    # Metallic add_imperfections: smooth bevel polish + gentle roughness smudge, never blotches.
+    m_clean = bpy.data.materials.new("T_anod_clean")
+    T.build_pbr_pattern(m_clean, "anodized_grain", base_color=(0.36, 0.39, 0.43))
+    m_worn = bpy.data.materials.new("T_anod_worn")
+    T.build_pbr_pattern(m_worn, "anodized_grain", base_color=(0.36, 0.39, 0.43))
+    wbsdf = B.get_bsdf(m_worn)
+    wbsdf.inputs["Specular Tint"].default_value = (0.91, 0.936, 0.959, 1.0)
+    n_bump = sum(n.bl_idname == "ShaderNodeBump" for n in m_worn.node_tree.nodes)
+    mw = T.add_imperfections(m_worn, wear=0.12, smudge=0.1, scale_m=0.05)
+    wt = m_worn.node_tree
+    check("v2.0 metallic wear: smooth Bevel polish mask (no chip noise, no AO-inside thin-plate misfire)",
+          not any(n.bl_idname in ("ShaderNodeTexNoise", "ShaderNodeAmbientOcclusion")
+                  for n in [mw["wear"].node] + upstream(mw["wear"].node.inputs[0]))
+          and any(n.bl_idname == "ShaderNodeBevel" for n in upstream(mw["wear"].node.inputs[0])))
+    check("v2.0 metallic wear: no SCREEN-white blend, no wear bump",
+          not any(n.bl_idname == "ShaderNodeMix" and n.blend_type == "SCREEN" for n in wt.nodes)
+          and sum(n.bl_idname == "ShaderNodeBump" for n in wt.nodes) == n_bump)
+    smudge_noise = [n for n in upstream(mw["smudge"].node.inputs[0]) + upstream(mw["smudge"].node.inputs[2])
+                    if n.bl_idname == "ShaderNodeTexNoise"] if mw["smudge"].node.bl_idname == "ShaderNodeMath" else []
+    check("v2.0 metallic smudge: smooth multi-scale noise >= 8 cm (no 3 cm blotches)",
+          len(smudge_noise) == 2 and all(1.0 / n.inputs["Scale"].default_value >= 0.08 - 1e-6
+                                         and n.inputs["Detail"].default_value <= 1.0 for n in smudge_noise),
+          str([round(1.0 / n.inputs["Scale"].default_value, 3) for n in smudge_noise]))
+    audit_tree("metallic imperfections", m_worn)
+    set_material(cube, m_clean)
+    r_clean = probe(m_clean, B.get_bsdf(m_clean).inputs["Roughness"].links[0].from_socket, "anod_rough_clean",
+                    full=True)
+    c_clean = probe(m_clean, B.get_bsdf(m_clean).inputs["Base Color"].links[0].from_socket, "anod_col_clean",
+                    full=True)
+    set_material(cube, m_worn)
+    r_worn = probe(m_worn, wbsdf.inputs["Roughness"].links[0].from_socket, "anod_rough_worn", full=True)
+    c_worn = probe(m_worn, wbsdf.inputs["Base Color"].links[0].from_socket, "anod_col_worn", full=True)
+    wmask = probe(m_worn, mw["wear"], "anod_wear_mask", full=True)
+    inside = ((c_clean[..., 3] > 0.99) & (c_worn[..., 3] > 0.99) & (r_clean[..., 3] > 0.99)
+              & (r_worn[..., 3] > 0.99) & (wmask[..., 3] > 0.99))
+    dr = (r_worn[..., 0] - r_clean[..., 0])[inside]
+    dc = (c_worn[..., :3] - c_clean[..., :3])[inside]
+    faces = inside & (wmask[..., 0] < 0.005)
+    print(f"     metallic imperf: d_rough {dr.min():+.4f}..{dr.max():+.4f}  d_col {dc.min():+.4f}..{dc.max():+.4f} "
+          f"face d_col max {np.abs((c_worn[..., :3] - c_clean[..., :3])[faces]).max():.4f}  "
+          f"wear p50 {np.percentile(wmask[..., 0][inside], 50):.3f} p99 {np.percentile(wmask[..., 0][inside], 99):.3f}")
+    check("v2.0 metallic smudge/wear: roughness moves gently (+/-0.05 * smudge, polish <= -0.04)",
+          float(dr.max()) <= 0.05 * 0.1 + 1e-3 and float(dr.min()) >= -(0.05 * 0.1 + 0.04) - 1e-3,
+          f"{dr.min():+.4f}..{dr.max():+.4f}")
+    check("v2.0 metallic wear: only brightens toward bare metal (never darker / browner)",
+          float(dc.min()) >= -1e-3 and float(dc.max()) <= 0.45 * 0.95, f"{dc.min():+.4f}..{dc.max():+.4f}")
+    check("v2.0 metallic wear: flat faces untouched, beveled edges polished (smooth mask)",
+          float(np.abs((c_worn[..., :3] - c_clean[..., :3])[faces]).max()) < 2e-3 and faces.sum() > 0.5 * inside.sum()
+          and float(np.percentile(wmask[..., 0][inside], 99)) > 0.02,
+          f"faces {faces.sum()}/{inside.sum()} px")
+    set_material(cube, built["brushed_metal"][0])
 
     print("== 9. proof strip")
     token = B.generate_view_token()

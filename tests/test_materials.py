@@ -139,7 +139,8 @@ with warnings.catch_warnings(record=True) as caught:
     sig = inspect.signature(M.light_rig)
     check("light_rig() signature", list(sig.parameters)[:6] == ["preset", "subject", "key_azimuth", "key_fill_stops",
                                                                 "exposure_offset", "collection"]
-          and sig.parameters["key_azimuth"].default == 40.0 and sig.parameters["collection"].default == "LIGHTS")
+          and sig.parameters["key_azimuth"].default == 40.0 and sig.parameters["collection"].default == "LIGHTS"
+          and sig.parameters["preserve_exposure"].default is False)
     sig = inspect.signature(M.compositor_post)
     check("compositor_post() signature", list(sig.parameters) == ["scene", "bloom", "bloom_threshold", "dispersion",
                                                                   "vignette", "contrast", "warm_highlights"])
@@ -479,8 +480,14 @@ with warnings.catch_warnings(record=True) as caught:
           0.02 < lum(wc) < 0.04 and wc[2] > wc[0] and prac.data.temperature == 2700)
     check("night_practical render: dark, warm accent", renders["night_practical"]["p50"] < 0.2
           and renders["night_practical"]["rgb"][0] > renders["night_practical"]["rgb"][2])
-    check("softbox_product render: hero exposed, low clipping", 0.2 < renders["softbox_product"]["hero_p50"] < 0.8
-          and renders["softbox_product"]["clip"] < 3.0)
+    # v2.0: measured on the hero mask. The old centre box also sampled the sweep floor, which
+    # the hero-linked overhead sheen card now (by design) leaves rich dark.
+    sb_mask = B.render_hero_mask(os.path.join(OUT, "rig_softbox_mask.png"), targets=[ha, hb],
+                                 camera=bpy.context.scene.camera, resolution=(320, 180)) > 0.5
+    sb_hero = float(np.median(renders["softbox_product"]["lum"][sb_mask]))
+    check("softbox_product render: hero exposed, low clipping", 0.2 < sb_hero < 0.8
+          and renders["softbox_product"]["clip"] < 3.0,
+          f"hero-mask p50 {sb_hero:.3f} (centre box {renders['softbox_product']['hero_p50']:.3f})")
     check("unknown rig -> KeyError", raises(KeyError, B.light_rig, "nishita_day") is not None)
 
     # ------------------------------------------------------------------
@@ -713,6 +720,7 @@ with warnings.catch_warnings(record=True) as caught:
                      float(np.percentile(edge_l, 99)))
     print(f"     dramatic_rim obsidian: hero p50 {h50:.3f} centre p95 {c95:.3f} rim p99 {e99:.3f}")
     check("dramatic_rim: glossy black sphere stays dark (hero p50 < 0.15)", h50 < 0.15, f"p50={h50:.3f}")
+    check("v2.0 dramatic_rim: glossy black sphere jet-black (hero p50 < 0.08)", h50 < 0.08, f"p50={h50:.3f}")
     check("dramatic_rim: jet-black centre (no pale panel reflection, centre p95 < 0.12)", c95 < 0.12,
           f"centre p95={c95:.3f}")
     check("dramatic_rim: sculpted specular rims on the silhouette (rim p99 > 3x centre p95)",
@@ -767,9 +775,9 @@ with warnings.catch_warnings(record=True) as caught:
     gt = g.node_tree
     g_out = next(n for n in gt.nodes if n.bl_idname == "ShaderNodeOutputMaterial" and n.is_active_output)
     mix = g_out.inputs["Surface"].links[0].from_node
-    check("clear_glass: Roughness 0.012, IOR 1.48, Transmission 0.96, Thin Wall, raytrace refraction",
+    check("clear_glass: Roughness 0.012, IOR 1.48, Transmission 1.0 (v2.0), Thin Wall, raytrace refraction",
           abs(gb.inputs["Roughness"].default_value - 0.012) < 1e-4 and abs(gb.inputs["IOR"].default_value - 1.48) < 1e-6
-          and abs(gb.inputs["Transmission Weight"].default_value - 0.96) < 1e-6
+          and gb.inputs["Transmission Weight"].default_value == 1.0
           and gb.inputs["Thin Wall"].default_value is True and g.use_raytrace_refraction and g.thickness_mode == "SLAB")
     check("clear_glass: Mix(Is Shadow Ray: Principled | Transparent BSDF) -> Surface",
           mix.bl_idname == "ShaderNodeMixShader"
@@ -839,17 +847,191 @@ with warnings.catch_warnings(record=True) as caught:
     mg = B.create_material("V11_Magma", "obsidian_magma")
     mb = M._principled_of(mg)
     es_src = mb.inputs["Emission Strength"].links[0].from_node
-    check("obsidian_magma: jet-black glass (albedo < 0.005), IOR 1.52, coat 0.85 @ 0.03, emission 2.8",
-          lum(mb.inputs["Base Color"].default_value) < 0.005 and abs(mb.inputs["IOR"].default_value - 1.52) < 1e-6
-          and abs(mb.inputs["Coat Weight"].default_value - 0.85) < 1e-6
-          and abs(mb.inputs["Coat Roughness"].default_value - 0.03) < 1e-6
+    check("v2.0 obsidian_magma: jet-black glass (0.002, 0.002, 0.003), IOR 1.52, coat 0.9 @ 0.02, "
+          "roughness 0.025-0.06, emission 2.8",
+          max(abs(a - b) for a, b in zip(mb.inputs["Base Color"].default_value[:3], (0.002, 0.002, 0.003))) < 1e-5
+          and abs(mb.inputs["IOR"].default_value - 1.52) < 1e-6
+          and abs(mb.inputs["Coat Weight"].default_value - 0.9) < 1e-6
+          and abs(mb.inputs["Coat Roughness"].default_value - 0.02) < 1e-6
           and es_src.bl_idname == "ShaderNodeMath" and abs(es_src.inputs[1].default_value - 2.8) < 1e-6
-          and tuple(mg["blendy_roughness_range"]) == (0.03, 0.08))
+          and tuple(mg["blendy_roughness_range"]) == (0.025, 0.06),
+          f"base {tuple(round(c, 4) for c in mb.inputs['Base Color'].default_value[:3])}")
     an = B.create_material("V11_Anodized", "anodized_aluminum")
     bumps = [n for n in an.node_tree.nodes if n.bl_idname == "ShaderNodeBump"]
     check("anodized_aluminum: satin band 0.24-0.33, bump 0.012",
           abs(0.5 * sum(an["blendy_roughness_range"]) - 0.28) < 1e-6
           and bumps and all(abs(b.inputs["Strength"].default_value - 0.012) < 1e-6 for b in bumps))
+
+    # ------------------------------------------------------------------
+    print("== 12. v2.0 look-dev calibration regressions (v1.1 blind visual eval)")
+    from bpy_extras.object_utils import world_to_camera_view
+
+    def slab(name, dims, loc):
+        me = bpy.data.meshes.new(name)
+        bm = bmesh.new()
+        bmesh.ops.create_cube(bm, size=1.0)
+        for v_ in bm.verts:
+            v_.co = Vector((v_.co.x * dims[0], v_.co.y * dims[1], v_.co.z * dims[2]))
+        bm.to_mesh(me)
+        bm.free()
+        ob = bpy.data.objects.new(name, me)
+        ob.location = loc
+        B.link_to_collection(ob, "HERO")
+        return ob
+
+    def face_mask(cam_, pts, res_, shrink=0.15):
+        """Pixel mask of a convex world-space polygon, shrunk toward its centre. Call it AFTER
+        rendering at ``res_``: world_to_camera_view uses the scene's current render aspect."""
+        w_, h_ = res_
+        r_ = bpy.context.scene.render
+        assert (r_.resolution_x, r_.resolution_y) == (w_, h_), "render at res_ before masking"
+        c_ = sum(pts, Vector()) / len(pts)
+        uv = [world_to_camera_view(bpy.context.scene, cam_, c_ + (p_ - c_) * (1.0 - shrink)) for p_ in pts]
+        xy = np.array([(u.x * w_, (1.0 - u.y) * h_) for u in uv])
+        cx, cy = xy.mean(axis=0)
+        yy, xx = np.mgrid[0:h_, 0:w_]
+        m_ = np.ones((h_, w_), bool)
+        for i in range(len(xy)):
+            a_, b_ = xy[i], xy[(i + 1) % len(xy)]
+            side = (b_[0] - a_[0]) * (cy - a_[1]) - (b_[1] - a_[1]) * (cx - a_[0])  # centroid = inside
+            cr = (b_[0] - a_[0]) * (yy + 0.5 - a_[1]) - (b_[1] - a_[1]) * (xx + 0.5 - a_[0])
+            m_ &= cr * np.sign(side) >= 0
+        return m_
+
+    def gradient_falloff(light_obj):
+        """The Blendy_GradFalloff MapRange if Geometry.Parametric -> ... -> Emission Strength."""
+        t_ = light_obj.data.node_tree
+        em_ = next((n for n in t_.nodes if n.bl_idname == "ShaderNodeEmission"), None)
+        if em_ is None or not em_.inputs["Strength"].is_linked:
+            return None
+        mr_ = em_.inputs["Strength"].links[0].from_node
+        par = [n for n in [mr_] + list(t_.nodes) if n.bl_idname == "ShaderNodeNewGeometry"
+               and n.outputs["Parametric"].is_linked]
+        ok_ = (mr_.bl_idname == "ShaderNodeMapRange" and mr_.interpolation_type == "SMOOTHSTEP" and mr_.clamp
+               and mr_.inputs["To Min"].default_value == 1.0 and mr_.inputs["To Max"].default_value == 0.0
+               and par and mr_.inputs["Value"].is_linked)
+        return mr_ if ok_ else None
+
+    # 12a. clear_glass: Transmission 1.0 -> no diffuse haze. A front-lit pane against black,
+    # lit OFF its mirror direction, shows only diffuse scatter (v1.1 0.96 = 4% milky base).
+    B.new_scene(engine="CYCLES", quality="draft")
+    M._world_flat(sc, (0.0, 0.0, 0.0), 0.0)
+    me_ = bpy.data.meshes.new("HazePane")
+    me_.from_pydata([(-.5, 0, 0), (.5, 0, 0), (.5, 0, 1), (-.5, 0, 1)], [], [(0, 1, 2, 3)])
+    me_.update()
+    hpane = bpy.data.objects.new("HazePane", me_)
+    B.link_to_collection(hpane, "HERO")
+    flood = bpy.data.objects.new("HazeFlood", bpy.data.lights.new("HazeFlood", "AREA"))
+    flood.data.energy = 400.0
+    flood.data.size = 1.5
+    flood.location = (-2.2, -1.4, 0.5)  # camera side, 60 deg off axis: its mirror image misses the lens
+    flood.rotation_euler = (Vector((0, 0, 0.5)) - flood.location).to_track_quat("-Z", "Y").to_euler()
+    B.link_to_collection(flood, "LIGHTS")
+    hcam = add_camera(target=(0, 0, 0.5), loc=(0, -2.6, 0.5), lens=50.0)
+    hz = {}
+    for tag, kw in (("v2", {}), ("v11", {"transmission_weight": 0.96})):
+        B.material(hpane, "clear_glass", name=f"V2_Haze_{tag}", **kw)
+        s_ = render_stats(os.path.join(OUT, f"v2_glass_haze_{tag}.png"), res=(160, 160), samples=32)
+        pm = face_mask(hcam, [Vector(p_) for p_ in ((-.5, 0, 0), (.5, 0, 0), (.5, 0, 1), (-.5, 0, 1))], (160, 160))
+        hz[tag] = float(s_["lum"][pm].mean())
+    print(f"     clear_glass off-specular haze: v2.0 {hz['v2']:.4f} vs v1.1 (0.96) {hz['v11']:.4f}")
+    check("v2.0 clear_glass: no milky diffuse haze (pane lum < 0.01 and < 1/4 of v1.1's 0.96)",
+          hz["v2"] < 0.01 and hz["v2"] < 0.25 * hz["v11"] and hz["v11"] > 0.02, f"{hz}")
+
+    # 12b. softbox_product overhead grazing sheen card: flat anodized top plate reads silver.
+    B.new_scene(engine="CYCLES", quality="draft")
+    plate = slab("TopPlate", (0.6, 0.4, 0.04), (0, 0, 0.12))
+    B.material(plate, "anodized_aluminum")
+    B.backdrop("sweep", subject=plate)
+    pcam = add_camera(target=(0, 0, 0.12), loc=(0, -1.6, 0.75), lens=50.0)
+    rig = B.light_rig("softbox_product", subject=plate)
+    top = {o.name: o for o in rig["lights"]}["BlendyLight_Top"]
+    top_pt = Vector((0.0, 0.0, 0.14))
+    d_cam = top_pt - pcam.location
+    mirror = Vector((d_cam.x, d_cam.y, -d_cam.z)).normalized()
+    ang = math.degrees(mirror.angle((top.location - top_pt).normalized()))
+    lk = top.light_linking
+    check("v2.0 softbox: overhead sheen card = AREA rectangle on the camera's mirror ray off the top plate",
+          top.data.type == "AREA" and top.data.shape == "RECTANGLE" and top.get("blendy_role") == "sheen_card"
+          and ang < 0.5 and not top.visible_camera, f"mirror-ray offset {ang:.2f} deg")
+    check("v2.0 softbox: sheen card is a soft radial gradient (Parametric -> SMOOTHSTEP -> Strength)",
+          gradient_falloff(top) is not None)
+    check("v2.0 softbox: sheen card hero-linked + shadow-linked (backdrop neither lit nor blocking)",
+          lk.receiver_collection is not None and lk.blocker_collection is lk.receiver_collection
+          and set(o.name for o in lk.receiver_collection.objects) == {"TopPlate"})
+    res_ = (400, 300)
+    top_quad = [Vector((x_, y_, 0.14)) for x_, y_ in ((-0.3, -0.2), (0.3, -0.2), (0.3, 0.2), (-0.3, 0.2))]
+    st_on = render_stats(os.path.join(OUT, "v2_softbox_sheen_plate.png"), res=res_, samples=48)
+    tm = face_mask(pcam, top_quad, res_)
+    top.hide_render = True
+    st_off = render_stats(os.path.join(OUT, "v2_softbox_no_sheen_plate.png"), res=res_, samples=48)
+    top.hide_render = False
+    t_on, t_off = st_on["lum"][tm], st_off["lum"][tm]
+    gx = np.abs(np.diff(st_on["lum"], axis=1))[tm[:, 1:] & tm[:, :-1]]
+    back = st_on["lum"][: int(0.25 * res_[1]), :]
+    on50, off50 = float(np.median(t_on)), float(np.median(t_off))
+    print(f"     sheen plate: top p50 {on50:.3f} (card hidden {off50:.3f}) p5..p95 "
+          f"{np.percentile(t_on, 5):.3f}..{np.percentile(t_on, 95):.3f} grad p99 {np.percentile(gx, 99):.4f} "
+          f"backdrop p50 {np.median(back):.3f}")
+    rgb_top = st_on["img"][..., :3][tm].mean(axis=0)
+    check("v2.0 softbox: flat anodized top plate reads sleek silver (p50 0.6-0.9, +0.15 over no card, neutral)",
+          0.6 < on50 < 0.9 and on50 > off50 + 0.15 and float(rgb_top.max() - rgb_top.min()) < 0.05,
+          f"p50 {on50:.3f} vs {off50:.3f} rgb {np.round(rgb_top, 3)}")
+    check("v2.0 softbox: smooth studio gradient, no hard card edges (visible spread, pixel step p99 < 0.03)",
+          float(np.percentile(t_on, 95) - np.percentile(t_on, 5)) > 0.08 and float(np.percentile(gx, 99)) < 0.03,
+          f"spread {np.percentile(t_on, 95) - np.percentile(t_on, 5):.3f} step {np.percentile(gx, 99):.4f}")
+    check("v2.0 softbox: backdrop stays rich dark (p50 < 0.12)", float(np.median(back)) < 0.12,
+          f"{np.median(back):.3f}")
+    check("v2.0 softbox: audit_lighting ok", B.audit_lighting(subject=plate)["ok"])
+
+    # 12c. anodized_aluminum wear=0.12, smudge=0.1: clean metal, never blotchy brown patches.
+    B.material(plate, "anodized_aluminum", name="V2_AnodizedWorn", wear=0.12, smudge=0.1)
+    wmat = plate.material_slots[0].material
+    wt_ = wmat.node_tree
+    screens = [n for n in wt_.nodes if n.bl_idname == "ShaderNodeMix" and n.blend_type == "SCREEN"]
+    ao_in = [n for n in wt_.nodes if n.bl_idname == "ShaderNodeAmbientOcclusion"]
+    wbumps = [n for n in wt_.nodes if n.bl_idname == "ShaderNodeBump"]
+    check("v2.0 metallic wear/smudge: no SCREEN-white chips, no AO-inside grime, no wear bump",
+          wmat["blendy_imperfections"] == "textures" and not screens and not ao_in
+          and len(wbumps) == 1 and abs(wbumps[0].inputs["Strength"].default_value - 0.012) < 1e-6,
+          f"{len(screens)} screens, {len(ao_in)} AO, {len(wbumps)} bumps")
+    st_w = render_stats(os.path.join(OUT, "v2_anodized_worn_plate.png"), res=res_, samples=48)
+    front_quad = [Vector((x_, -0.2, z_)) for x_, z_ in ((-0.3, 0.10), (0.3, 0.10), (0.3, 0.14), (-0.3, 0.14))]
+    fm = face_mask(pcam, front_quad, res_, shrink=0.25)
+    w_top, w_front, c_front = st_w["lum"][tm], st_w["lum"][fm], st_on["lum"][fm]
+    rgb_w = st_w["img"][..., :3][tm].mean(axis=0)
+    print(f"     anodized worn: top p50 {np.median(w_top):.3f} std {w_top.std():.4f} (clean {t_on.std():.4f}) "
+          f"front std {w_front.std():.4f} (clean {c_front.std():.4f}) rgb {np.round(rgb_w, 3)}")
+    check("v2.0 metallic wear/smudge: flat top stays clean silver (p50 within 0.03, std <= 1.25x clean, "
+          "same neutral colour)",
+          abs(float(np.median(w_top)) - on50) < 0.03 and w_top.std() <= 1.25 * t_on.std() + 1e-3
+          and float(np.abs(rgb_w - rgb_top).max()) < 0.03, f"rgb {np.round(rgb_w, 3)} vs {np.round(rgb_top, 3)}")
+    check("v2.0 metallic wear/smudge: no blotches on the thin front face (std <= 1.5x clean + 0.01)",
+          w_front.std() <= 1.5 * c_front.std() + 0.01, f"{w_front.std():.4f} vs {c_front.std():.4f}")
+
+    # 12d. dramatic_rim soft-gradient cards + preserve_exposure.
+    B.new_scene(engine="CYCLES", quality="draft")
+    ball2 = uv_sphere("RimBall", (0, 0, 0.5), 0.5)
+    sc.view_settings.exposure = 0.7
+    rig = B.light_rig("dramatic_rim", subject=ball2)
+    areas = [o for o in rig["lights"] if o.type == "LIGHT" and o.data.type == "AREA"]
+    check("v2.0 dramatic_rim: rim, kicker and key are soft radial-gradient cards",
+          len(areas) == 3 and all(gradient_falloff(o) is not None for o in areas), str([o.name for o in areas]))
+    check("dramatic_rim default resets exposure to the preset baseline (0 EV)",
+          abs(sc.view_settings.exposure) < 1e-6 and rig["exposure_preserved"] is False)
+    sc.view_settings.exposure = 0.7
+    rig = B.light_rig("dramatic_rim", subject=ball2, preserve_exposure=True)
+    check("v2.0 light_rig(preserve_exposure=True) keeps the manual exposure",
+          abs(sc.view_settings.exposure - 0.7) < 1e-6 and rig["exposure_preserved"] is True
+          and abs(rig["exposure"] - 0.7) < 1e-6)
+    rig = B.light_rig("dramatic_rim", subject=ball2, preserve_exposure=True, exposure_offset=0.3)
+    check("preserve_exposure + exposure_offset adds on top of the kept exposure",
+          abs(sc.view_settings.exposure - 1.0) < 1e-6, f"{sc.view_settings.exposure:+.3f}")
+    sc.view_settings.exposure = -1.2
+    B.light_rig("daylight_arch", subject=ball2, preserve_exposure=True)
+    check("preserve_exposure also skips the calibrated sky exposure", abs(sc.view_settings.exposure + 1.2) < 1e-6)
+    B.light_rig("daylight_arch", subject=ball2)
+    check("sky rig without preserve_exposure still sets -4.3 EV", abs(sc.view_settings.exposure + 4.3) < 1e-6)
 
     other = [w for w in caught]
 
