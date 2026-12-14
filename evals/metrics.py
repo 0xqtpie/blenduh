@@ -12,16 +12,23 @@ INTEGRITY
   the result records ``blenduh_imported`` (must be false). Hero selection, geometry, material and
   image analysis are all re-implemented here, so both arms are scored by the same neutral code.
 * Deliverable gate: ``final.png`` present, decodable, non-blank, exact contract resolution;
-  ``scene.blend`` loads with an active camera; c4 also needs ``animation.mp4`` > 10 KB.
+  ``scene.blend`` loads with an active camera; c4 and c10 also need ``animation.mp4`` > 10 KB.
   A failed gate scores 0/40 with reasons. A placeholder 0/40 JSON is written before the blend is
   opened, so even a hard Blender crash leaves a zero score on disk. A metric that raises scores 0
   with its traceback recorded; the scorer itself exits 0 whenever it wrote the JSON.
 * Read-only: nothing is saved back to ``scene.blend``. Harness renders land in
-  ``<run_dir>/eval_*`` files (``eval_uv_swap.png`` for c2, ``eval_filmstrip.png`` for c4,
+  ``<run_dir>/eval_*`` files (``eval_uv_swap.png`` for c2, ``eval_filmstrip.png`` for c4 and c10,
   ``eval_mask.png`` for every challenge) and a temp dir.
 
 SCORE = 8 universal checks x 2.5 (20) + 20 challenge-specific points. Thresholds are frozen in
-``FROZEN`` below and echoed into every score JSON together with the sha256 of the harness files.
+``FROZEN`` (c1-c5, unchanged since 1.1.0) and ``FROZEN_V3`` (held-out c6-c10, harness 2.0.0) below
+and echoed into every score JSON together with the sha256 of the harness files.
+
+CHALLENGE SETS (harness 2.0.0)
+* ``challenges.json``     c1-c5, the original frozen set. Their scoring code is byte-for-byte the 1.1.0
+                          math; 2.0.0 only adds code paths that c1-c5 never reach.
+* ``challenges_v3.json``  c6-c10, the unseen generalization set, frozen 2026-12-14 before any
+                          blenduh v3.0 tool change. Without ``--challenges`` both files are searched.
 """
 
 from __future__ import annotations
@@ -49,7 +56,8 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import imgio  # noqa: E402
 
-HARNESS_VERSION = "1.1.0"  # 1.1.0: c5 lava_keeps_colour reads warm glow in the sphere, not the top 1 %
+HARNESS_VERSION = "2.0.0"  # 2.0.0: adds held-out c6-c10 (challenges_v3.json); c1-c5 math identical to 1.1.0
+# 1.1.0: c5 lava_keeps_colour reads warm glow in the sphere, not the top 1 %
 UNIVERSAL_WEIGHT = 2.5
 GEOM_TYPES = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
 
@@ -94,6 +102,55 @@ FROZEN = {
     "c5_glow_hot_pct": 20.0, "c5_hot_warm_rb": 0.20,
     "c5_core_white_level": 0.96, "c5_core_white_pass": 0.02, "c5_core_white_zero": 0.06,
 }
+
+# Held-out c6-c10 thresholds (harness 2.0.0). Kept apart from FROZEN so c1-c5 score JSONs echo exactly the
+# 1.1.0 threshold set; c6-c10 JSONs echo this dict as ``frozen_thresholds_v3``.
+FROZEN_V3 = {
+    "parts_tiny_rel": 0.02,                  # hero parts with diag < 2 % of the hero diag are not counted as parts
+    # c6 daylight reading nook
+    "c6_horiz_m": [1.5, 9.0], "c6_horiz_soft": 1.0, "c6_height_m": [0.7, 4.5], "c6_height_soft": 0.4,
+    "c6_spread_pass": 0.25, "c6_spread_zero": 0.10, "c6_p10_pass": 0.02, "c6_p10_zero": 0.005,
+    "c6_clip_pass": 0.08, "c6_clip_zero": 0.16,
+    "c6_rough_span_pass": 0.35, "c6_rough_span_zero": 0.10,
+    "c6_sheer_regex": r"curtain|sheer|drape|voile|window|glass|pane|glaz|blind|linen",
+    "c6_transmission_min": 0.30, "c6_alpha_max": 0.95, "c6_sss_min": 0.05,
+    # c7 espresso glass
+    "c7_size_m": [0.06, 0.22], "c7_size_soft": 0.04,
+    "c7_transmission_min": 0.80, "c7_ior": [1.28, 1.60], "c7_rough_max": 0.18, "c7_min_bounces": 8,
+    "c7_warm_rb": 0.05, "c7_warm_min_luma": 0.02, "c7_warm_frac_pass": 0.10, "c7_warm_frac_zero": 0.02,
+    "c7_support_regex": r"coaster|saucer|plate|tray|table|plinth|pedestal|mat$|mat[_.\s]",
+    "c7_bg_p50_pass": 0.20, "c7_bg_p50_zero": 0.35,
+    "c7_parts_pass": 3, "c7_parts_zero": 1, "c7_clip_pass": 0.05, "c7_clip_zero": 0.12,
+    # c8 jade sculpt
+    "c8_height_m": [0.12, 0.30], "c8_height_soft": 0.06,
+    "c8_support_regex": r"plinth|pedestal|base|stand|block|stone|plate|plaque|label|socle",
+    "c8_sss_weight_min": 0.12,
+    "c8_smooth_pass": 0.75, "c8_smooth_zero": 0.30, "c8_faces_pass": 400, "c8_faces_zero": 100,
+    "c8_nonmanifold_zero_frac": 0.01,
+    "c8_green_frac_pass": 0.60, "c8_green_frac_zero": 0.20, "c8_sat": [0.06, 0.75], "c8_sat_soft": 0.05,
+    "c8_gradient_pass": 0.15, "c8_gradient_zero": 0.05, "c8_bg_p50_pass": 0.22, "c8_bg_p50_zero": 0.38,
+    # c9 vintage rangefinder
+    "c9_len_m": [0.10, 0.20], "c9_len_soft": 0.04, "c9_aspect": [1.3, 3.0], "c9_aspect_soft": 0.4,
+    "c9_chrome_metallic": 0.80, "c9_leather_metallic_max": 0.15, "c9_leather_rough_min": 0.35,
+    "c9_leather_dark_luma": 0.15, "c9_glass_transmission": 0.70,
+    "c9_parts_pass": 10, "c9_mats_pass": 5,
+    "c9_red_ratio": 2.5, "c9_red_min_r": 0.25, "c9_red_px_sat": 0.50, "c9_red_px_val": 0.15, "c9_red_px_min": 20,
+    "c9_bg_p50_pass": 0.20, "c9_bg_p50_zero": 0.35, "c9_clip_pass": 0.04, "c9_clip_zero": 0.10,
+    "c9_range_pass": 0.22, "c9_range_zero": 0.08,
+    # c10 kinetic pendulum (Newton's cradle)
+    "c10_ball_diam_m": [0.012, 0.06], "c10_ball_diam_soft": 0.01, "c10_diam_cv_pass": 0.05, "c10_diam_cv_zero": 0.20,
+    "c10_cradle_m": [0.10, 0.45], "c10_cradle_soft": 0.10,
+    "c10_outer_travel_pass": 0.5, "c10_outer_travel_zero": 0.1,      # x ball diameter
+    "c10_center_ratio_pass": 0.35, "c10_center_ratio_zero": 0.80,   # Ball_3 travel / max outer travel
+    "c10_min_dist_pass": 0.85, "c10_min_dist_zero": 0.50,           # x mean diameter
+    "c10_pop_min_rel": 0.5, "c10_pop_factor": 4.0,
+    "c10_orbit_deg": [5.0, 45.0], "c10_orbit_soft_deg": 4.0,
+    "c10_orbit_radius_var_pass": 0.25, "c10_orbit_radius_var_zero": 0.60,
+    "c10_orbit_step_slack_deg": 0.25,
+}
+V3_CHALLENGES = ("c6_daylight_reading_nook", "c7_espresso_glass", "c8_jade_sculpt",
+                 "c9_vintage_rangefinder", "c10_kinetic_pendulum")
+ANIMATED_CHALLENGES = ("c4_robot_arm", "c10_kinetic_pendulum")
 
 _TEX_IDS = ("ShaderNodeAttribute", "ShaderNodeVertexColor")
 _BSDF_EXTRA = ("ShaderNodeSubsurfaceScattering", "ShaderNodeEeveeSpecular")
@@ -355,6 +412,129 @@ def object_materials(obj):
 def volume_only(obj) -> bool:
     mats = [m for m in object_materials(obj) if m is not None]
     return bool(mats) and all(classify_material(m)["kind"] == "volume" for m in mats)
+
+
+# =========================================================================== material facts (c6-c10, harness 2.0.0)
+def _scalar_range(sock):
+    """(lo, hi) estimate of a scalar shader input: its constant, or the output range of the nearest
+    Map Range / Color Ramp / Value nodes that drive it. None when unknown (e.g. a raw texture)."""
+    if sock is None:
+        return None
+    if not sock.is_linked:
+        v = _socket_value(sock)
+        if isinstance(v, tuple):
+            v = float(np.mean(v[:3])) if v else None
+        return None if v is None else (float(v), float(v))
+    vals, seen = [], set()
+    stack = [lk.from_node for lk in sock.links if not lk.is_muted]
+    while stack:
+        n = stack.pop()
+        if n.as_pointer() in seen:
+            continue
+        seen.add(n.as_pointer())
+        if n.bl_idname == "ShaderNodeMapRange":
+            for nm in ("To Min", "To Max"):
+                s = n.inputs.get(nm)
+                if s is not None and not s.is_linked and isinstance(_socket_value(s), (int, float)):
+                    vals.append(float(_socket_value(s)))
+            continue
+        if n.bl_idname == "ShaderNodeValToRGB":
+            vals += [float(np.mean(e.color[:3])) for e in n.color_ramp.elements]
+            continue
+        if n.bl_idname == "ShaderNodeValue":
+            vals.append(float(n.outputs[0].default_value))
+            continue
+        if _is_variation(n):
+            continue
+        for s in n.inputs:
+            if s.is_linked:
+                stack.extend(lk.from_node for lk in s.links if not lk.is_muted)
+    return (min(vals), max(vals)) if vals else None
+
+
+def _const_rgb(sock):
+    if sock is None or sock.is_linked:
+        return None
+    v = _socket_value(sock)
+    return tuple(float(x) for x in v[:3]) if isinstance(v, tuple) and len(v) >= 3 else None
+
+
+_GLOSSY_IDS = ("ShaderNodeBsdfAnisotropic", "ShaderNodeBsdfGlossy", "ShaderNodeBsdfMetallic")
+_FACTS_CACHE: dict = {}
+
+
+def material_facts(mat) -> dict:
+    """Physically meaningful facts about a material's surface graph (groups expanded): one entry per
+    BSDF with metallic / roughness / transmission / IOR / subsurface / alpha ranges and a constant base
+    colour (None if linked), plus translucent / transparent / subsurface-node / red-emission flags."""
+    if mat is None:
+        return {"name": None, "bsdfs": [], "translucent": False, "transparent": False, "sss_node": False,
+                "emission_rgb": []}
+    key = mat.name_full
+    if key in _FACTS_CACHE:
+        return _FACTS_CACHE[key]
+    res = {"name": key, "bsdfs": [], "translucent": False, "transparent": False, "sss_node": False,
+           "emission_rgb": []}
+    nt = mat.node_tree
+    outs = [n for n in nt.nodes if n.bl_idname == "ShaderNodeOutputMaterial"] if nt is not None else []
+    out = next((n for n in outs if n.is_active_output), outs[0] if outs else None)
+    surf = out.inputs.get("Surface") if out is not None else None
+    nodes = _upstream(surf) if surf is not None else []
+    for n in nodes:
+        t = n.bl_idname
+        e = None
+        if t == "ShaderNodeBsdfPrincipled":
+            e = {"type": "principled", "metallic": _scalar_range(_input(n, "Metallic")),
+                 "rough": _scalar_range(_input(n, "Roughness")),
+                 "transmission": _scalar_range(_input(n, "Transmission Weight", "Transmission")),
+                 "ior": _scalar_range(_input(n, "IOR")),
+                 "sss_weight": _scalar_range(_input(n, "Subsurface Weight", "Subsurface")),
+                 "sss_scale": _scalar_range(_input(n, "Subsurface Scale")),
+                 "alpha": _scalar_range(_input(n, "Alpha")), "base": _const_rgb(_input(n, "Base Color")),
+                 "base_linked": bool(_input(n, "Base Color") is not None and _input(n, "Base Color").is_linked)}
+            if _emits(n):
+                res["emission_rgb"].append(_const_rgb(_input(n, "Emission Color", "Emission")))
+        elif t in ("ShaderNodeBsdfGlass", "ShaderNodeBsdfRefraction"):
+            e = {"type": "glass", "metallic": (0.0, 0.0), "rough": _scalar_range(_input(n, "Roughness")),
+                 "transmission": (1.0, 1.0), "ior": _scalar_range(_input(n, "IOR")),
+                 "base": _const_rgb(_input(n, "Color")), "base_linked": False}
+        elif t in _GLOSSY_IDS:
+            e = {"type": "metal", "metallic": (1.0, 1.0), "rough": _scalar_range(_input(n, "Roughness")),
+                 "base": _const_rgb(_input(n, "Color", "Base Color")), "base_linked": False}
+        elif t in ("ShaderNodeBsdfDiffuse", "ShaderNodeBsdfSheen", "ShaderNodeBsdfTranslucent"):
+            col = _input(n, "Color")
+            e = {"type": "matte", "metallic": (0.0, 0.0), "rough": (1.0, 1.0), "base": _const_rgb(col),
+                 "base_linked": bool(col is not None and col.is_linked)}
+            if t == "ShaderNodeBsdfTranslucent":
+                res["translucent"] = True
+        elif t == "ShaderNodeBsdfTransparent":
+            res["transparent"] = True
+        elif t == "ShaderNodeSubsurfaceScattering":
+            res["sss_node"] = True
+        elif t == "ShaderNodeEmission" and _emits(n):
+            res["emission_rgb"].append(_const_rgb(_input(n, "Color")))
+        if e is not None:
+            res["bsdfs"].append(e)
+    _FACTS_CACHE[key] = res
+    return res
+
+
+def _hi(r, default=0.0):
+    return default if r is None else r[1]
+
+
+def _lo(r, default=1.0):
+    return default if r is None else r[0]
+
+
+def mat_transmissive(f, min_w) -> bool:
+    return any(e["type"] == "glass" or _hi(e.get("transmission")) >= min_w for e in f["bsdfs"])
+
+
+def mat_is_red(f) -> bool:
+    th = FROZEN_V3["c9_red_ratio"]
+    cols = [e["base"] for e in f["bsdfs"] if e.get("base")] + [c for c in f["emission_rgb"] if c]
+    return any(c[0] >= FROZEN_V3["c9_red_min_r"] and c[0] >= th * c[1] and c[0] >= th * c[2] for c in cols)
 
 
 # =========================================================================== mesh inspection
@@ -729,6 +909,8 @@ class Scorer:
             "deliverables": {}, "universal": {}, "challenge_specific": {}, "hero": {}, "artifacts": {},
             "errors": [], "frozen_thresholds": FROZEN,
         }
+        if self.cid in V3_CHALLENGES:
+            self.result["frozen_thresholds_v3"] = FROZEN_V3
         self.final = None
         self.mask = None          # (h, w) int32 hero ids at mask res (0 = background)
         self.mask_ids = {}        # id -> object name
@@ -758,7 +940,7 @@ class Scorer:
                 reasons.append(f"final.png does not decode: {type(e).__name__}: {e}")
         else:
             reasons.append("final.png missing")
-        if self.cid == "c4_robot_arm":
+        if "animation.mp4" in self.ch["deliverables"]:  # c4 (1.1.0 behaviour) and c10
             mp4 = os.path.join(self.run_dir, "animation.mp4")
             size = os.path.getsize(mp4) if os.path.isfile(mp4) else 0
             d["animation_mp4_bytes"] = size
@@ -799,6 +981,11 @@ class Scorer:
                 if info is not None:
                     self.infos[o.name] = info
         self.hero = [self.infos[o.name] for o in self.hero_objs if o.name in self.infos]
+        cy = getattr(scene, "cycles", None)
+        self.render_facts = {"engine": scene.render.engine,  # read before the harness renders change them
+                             "transmission_bounces": getattr(cy, "transmission_bounces", None),
+                             "transparent_max_bounces": getattr(cy, "transparent_max_bounces", None),
+                             "max_bounces": getattr(cy, "max_bounces", None)}
         if self.hero:
             lo = np.min([h["min"] for h in self.hero], axis=0)
             hi = np.max([h["max"] for h in self.hero], axis=0)
@@ -1743,6 +1930,433 @@ class Scorer:
         out["glossy_obsidian"] = (6.0, s_o, {"p25": p25, "p95": p95, "region": region})
         return out
 
+    # ================================================================== held-out c6-c10 (harness 2.0.0)
+    def v3_hero_mats(self):
+        mats = {}
+        for h in self.hero:
+            for k, m in h["mats"].items():
+                if m is not None and not k.startswith("_eval"):
+                    mats[k] = m
+        return mats
+
+    def v3_scene_mats(self):
+        """Materials on every rendered object (hero + environment) -> list of user object names."""
+        mats, users = {}, {}
+        for o in self.rend:
+            if o.type not in GEOM_TYPES:
+                continue
+            for m in object_materials(o):
+                if m is not None and not m.name_full.startswith("_eval"):
+                    mats[m.name_full] = m
+                    users.setdefault(m.name_full, []).append(o.name)
+        return mats, users
+
+    def v3_parts(self):
+        tiny = FROZEN_V3["parts_tiny_rel"] * max(self.hero_diag, 1e-9)
+        return [h for h in self.hero if h["diag"] >= tiny]
+
+    def v3_hero_px(self, names=None):
+        """Final-image pixels (N x 3) under the hero mask, optionally only for objects in ``names``."""
+        m = self.mask_at_final()
+        if m is None or self.final is None:
+            return None
+        if names is None:
+            sel = m > 0
+        else:
+            ids = [i for i, n in self.mask_ids.items() if n in names]
+            sel = np.isin(m, ids)
+        return self.final[sel] if sel.any() else None
+
+    def v3_bg_p50(self):
+        Y = luma(self.final)
+        m = self.mask_at_final()
+        if m is not None and (m == 0).any():
+            bg = Y[m == 0]
+        else:
+            h, w = Y.shape
+            bw = max(1, int(0.1 * min(h, w)))
+            bg = np.concatenate([Y[:bw].ravel(), Y[-bw:].ravel(), Y[:, :bw].ravel(), Y[:, -bw:].ravel()])
+        return float(np.median(bg))
+
+    def v3_primary(self, support_regex):
+        """The main sculpt / vessel object: the hero part with the most mask pixels (or area) whose name
+        is not a support (plinth, coaster ...). Falls back to all parts if every name looks like a support."""
+        rx = re.compile(support_regex, re.I)
+        parts = self.v3_parts() or self.hero
+        cands = [h for h in parts if not rx.search(h["name"])] or parts
+        pw = self.pixel_weights() or {}
+        if not cands:
+            return None, cands
+        return max(cands, key=lambda h: (pw.get(h["name"], 0), h["area"])), cands
+
+    # ------------------------------------------------------------------ challenge 6
+    def c6(self):
+        F, out = FROZEN_V3, {}
+        if self.hero:
+            d = self.hero_hi - self.hero_lo
+            horiz, height = float(max(d[0], d[1])), float(d[2])
+            s = (0.5 * band(horiz, *F["c6_horiz_m"], F["c6_horiz_soft"])
+                 + 0.5 * band(height, *F["c6_height_m"], F["c6_height_soft"]))
+            out["interior_scale"] = (4.0, s, {"largest_horizontal_m": horiz, "height_m": height,
+                                              "objects": len(self.hero)})
+        else:
+            out["interior_scale"] = (4.0, 0.0, {"error": "no hero"})
+        if self.final is not None:
+            Y = luma(self.final)
+            p10, p90 = float(np.percentile(Y, 10)), float(np.percentile(Y, 90))
+            clip = float(clipped(self.final).mean())
+            s = (0.5 * ramp(p90 - p10, F["c6_spread_pass"], F["c6_spread_zero"])
+                 + 0.25 * ramp(p10, F["c6_p10_pass"], F["c6_p10_zero"])
+                 + 0.25 * ramp(clip, F["c6_clip_pass"], F["c6_clip_zero"]))
+            out["light_shadow_contrast"] = (6.0, s, {"p10": p10, "p90": p90, "spread": p90 - p10,
+                                                     "clipped_frac": clip})
+        mats, users = self.v3_scene_mats()
+        lo, hi, per = [], [], {}
+        for k, m in mats.items():
+            for e in material_facts(m)["bsdfs"]:
+                if e.get("rough") is not None:
+                    lo.append(e["rough"][0])
+                    hi.append(e["rough"][1])
+                    per[k] = [rnd(e["rough"][0], 3), rnd(e["rough"][1], 3)]
+        span = (max(hi) - min(lo)) if lo else 0.0
+        out["material_roughness_spread"] = (5.0, ramp(span, F["c6_rough_span_pass"], F["c6_rough_span_zero"]),
+                                            {"roughness_span": span, "materials_with_known_roughness": len(per),
+                                             "per_material": dict(list(per.items())[:20])})
+        rx = re.compile(F["c6_sheer_regex"], re.I)
+        sheer, named = [], []
+        for k, m in mats.items():
+            f = material_facts(m)
+            why = []
+            if mat_transmissive(f, F["c6_transmission_min"]):
+                why.append("transmission")
+            if f["translucent"]:
+                why.append("translucent_bsdf")
+            if f["transparent"]:
+                why.append("transparent_mix")
+            if any(e["type"] == "principled" and _lo(e.get("alpha")) < F["c6_alpha_max"] for e in f["bsdfs"]):
+                why.append("alpha")
+            if f["sss_node"] or any(_hi(e.get("sss_weight")) >= F["c6_sss_min"] for e in f["bsdfs"]):
+                why.append("subsurface")
+            if why:
+                sheer.append({"material": k, "objects": users.get(k, [])[:5], "via": why})
+                if rx.search(k) or any(rx.search(o) for o in users.get(k, [])):
+                    named.append(k)
+        s = 1.0 if named else (0.5 if sheer else 0.0)
+        out["sheer_translucency"] = (5.0, s, {"translucent_materials": sheer[:10], "window_or_curtain": named[:10]})
+        return out
+
+    # ------------------------------------------------------------------ challenge 7
+    def c7(self):
+        F, out = FROZEN_V3, {}
+        if self.hero:
+            d = self.hero_hi - self.hero_lo
+            height, width = float(d[2]), float(max(d[0], d[1]))
+            s = 0.5 * band(height, *F["c7_size_m"], F["c7_size_soft"]) + 0.5 * band(width, *F["c7_size_m"], F["c7_size_soft"])
+            out["vessel_scale"] = (4.0, s, {"height_m": height, "width_m": width})
+        else:
+            out["vessel_scale"] = (4.0, 0.0, {"error": "no hero"})
+        hm = self.v3_hero_mats()
+        best, cand = 0.0, []
+        lo_ior, hi_ior = F["c7_ior"]
+        for k, m in hm.items():
+            f = material_facts(m)
+            for e in f["bsdfs"]:
+                if not (e["type"] == "glass" or _hi(e.get("transmission")) >= F["c7_transmission_min"]):
+                    continue
+                ior, rough = e.get("ior"), e.get("rough")
+                ior_ok = ior is not None and lo_ior <= ior[0] and ior[1] <= hi_ior
+                rough_ok = rough is not None and rough[1] <= F["c7_rough_max"]
+                sc = 0.4 + 0.15 * ior_ok + 0.15 * rough_ok
+                cand.append({"material": k, "type": e["type"], "ior": ior, "roughness": rough,
+                             "ior_ok": ior_ok, "rough_ok": rough_ok})
+                best = max(best, sc)
+        rf = self.render_facts
+        if cand:
+            if rf["engine"] == "CYCLES":
+                nb = F["c7_min_bounces"]
+                tb = rf["transmission_bounces"] or 0
+                tp = rf["transparent_max_bounces"] or 0
+                best += 0.15 * (tb >= nb) + 0.15 * (tp >= nb)
+            else:
+                best += 0.3  # bounce limits are a Cycles concept; not applicable
+        out["transmissive_glass"] = (6.0, best, {"transmissive_materials": cand[:10], "render": rf})
+        if self.final is not None:
+            prim, cands = self.v3_primary(F["c7_support_regex"])
+            names = {h["name"] for h in cands}
+            px = self.v3_hero_px(names)
+            if px is None:
+                px = self.v3_hero_px()
+            if px is not None:
+                Y = luma(px)
+                lit = Y >= F["c7_warm_min_luma"]
+                warm = lit & (px[:, 0] > px[:, 2] + F["c7_warm_rb"])
+                wf = float(warm.sum()) / max(int(len(px)), 1)
+            else:
+                wf = 0.0
+            bg = self.v3_bg_p50()
+            s = 0.6 * ramp(wf, F["c7_warm_frac_pass"], F["c7_warm_frac_zero"]) + 0.4 * ramp(bg, F["c7_bg_p50_pass"], F["c7_bg_p50_zero"])
+            out["warm_amber_liquid"] = (5.0, s, {"warm_frac": wf, "bg_luma_p50": bg,
+                                                 "region_objects": sorted(names)[:15]})
+            parts = len(self.v3_parts())
+            n = max(parts, len(hm))
+            clip = float(clipped(self.final).mean())
+            s = 0.7 * ramp(n, F["c7_parts_pass"], F["c7_parts_zero"]) + 0.3 * ramp(clip, F["c7_clip_pass"], F["c7_clip_zero"])
+            out["layered_assembly"] = (5.0, s, {"hero_parts": parts, "hero_materials": len(hm), "clipped_frac": clip})
+        return out
+
+    # ------------------------------------------------------------------ challenge 8
+    def c8_smooth_frac(self, obj):
+        dg = bpy.context.evaluated_depsgraph_get()
+        ob = obj.evaluated_get(dg)
+        me = ob.to_mesh()
+        try:
+            n = len(me.polygons)
+            if n == 0:
+                return 0.0, 0
+            sm = np.zeros(n, bool)
+            me.polygons.foreach_get("use_smooth", sm)
+            return float(sm.mean()), n
+        finally:
+            ob.to_mesh_clear()
+
+    def c8(self):
+        F, out = FROZEN_V3, {}
+        if self.hero:
+            height = float(self.hero_hi[2] - self.hero_lo[2])
+            out["figurine_scale"] = (4.0, band(height, *F["c8_height_m"], F["c8_height_soft"]), {"height_m": height})
+        else:
+            out["figurine_scale"] = (4.0, 0.0, {"error": "no hero"})
+            return out
+        prim, cands = self.v3_primary(F["c8_support_regex"])
+
+        def has_sss(m):
+            f = material_facts(m)
+            return f["sss_node"] or any(_hi(e.get("sss_weight")) >= F["c8_sss_weight_min"]
+                                        and (e.get("sss_scale") is None or _hi(e.get("sss_scale")) > 0)
+                                        for e in f["bsdfs"] if e["type"] == "principled")
+
+        prim_sss = [k for k, m in prim["mats"].items() if has_sss(m)]
+        other_sss = [k for k, m in self.v3_hero_mats().items() if has_sss(m)]
+        s = 1.0 if prim_sss else (0.5 if other_sss else 0.0)
+        out["subsurface_enabled"] = (6.0, s, {"sculpt_object": prim["name"], "sculpt_sss_materials": prim_sss,
+                                              "hero_sss_materials": other_sss[:10]})
+        smooth, faces = self.c8_smooth_frac(prim["obj"])
+        nonman = prim["boundary"] + prim["wire"] + prim["multi"]
+        nm_frac = nonman / max(prim["edges"], 1)
+        s = (0.4 * ramp(smooth, F["c8_smooth_pass"], F["c8_smooth_zero"])
+             + 0.3 * ramp(faces, F["c8_faces_pass"], F["c8_faces_zero"])
+             + 0.3 * ramp(nm_frac, 0.0, F["c8_nonmanifold_zero_frac"]))
+        out["organic_mesh_craft"] = (5.0, s, {"sculpt_object": prim["name"], "smooth_frac": smooth, "faces": faces,
+                                              "non_manifold_edges": nonman})
+        if self.final is not None:
+            px = self.v3_hero_px({prim["name"]})
+            if px is None:
+                px = self.v3_hero_px()
+            if px is None:
+                out["celadon_tone_and_gradient"] = (5.0, 0.0, {"error": "no hero pixels"})
+                return out
+            Y = luma(px)
+            body = px[Y >= 0.02] if (Y >= 0.02).any() else px
+            r, g, b = body[:, 0], body[:, 1], body[:, 2]
+            green = float(((g >= r) & (g > b)).mean())
+            _, sat, _ = rgb_to_hsv(body)
+            msat = float(sat.mean())
+            grad = float(np.percentile(Y, 90) - np.percentile(Y, 25))
+            bg = self.v3_bg_p50()
+            s = (0.30 * ramp(green, F["c8_green_frac_pass"], F["c8_green_frac_zero"])
+                 + 0.15 * band(msat, *F["c8_sat"], F["c8_sat_soft"])
+                 + 0.30 * ramp(grad, F["c8_gradient_pass"], F["c8_gradient_zero"])
+                 + 0.25 * ramp(bg, F["c8_bg_p50_pass"], F["c8_bg_p50_zero"]))
+            out["celadon_tone_and_gradient"] = (5.0, s, {"green_frac": green, "mean_sat": msat, "mean_rgb": body.mean(0),
+                                                         "p90_minus_p25": grad, "bg_luma_p50": bg})
+        return out
+
+    # ------------------------------------------------------------------ challenge 9
+    def c9(self):
+        F, out = FROZEN_V3, {}
+        if self.hero:
+            L, W, T = sorted((self.hero_hi - self.hero_lo).tolist(), reverse=True)
+            asp = L / max(W, 1e-9)
+            s = 0.6 * band(L, *F["c9_len_m"], F["c9_len_soft"]) + 0.4 * band(asp, *F["c9_aspect"], F["c9_aspect_soft"])
+            out["camera_dimensions"] = (4.0, s, {"dims_m": [L, W, T], "length_over_width": asp})
+        else:
+            out["camera_dimensions"] = (4.0, 0.0, {"error": "no hero"})
+        hm = self.v3_hero_mats()
+        chrome, leather, glass = [], [], []
+        for k, m in hm.items():
+            f = material_facts(m)
+            for e in f["bsdfs"]:
+                if _hi(e.get("metallic")) >= F["c9_chrome_metallic"]:
+                    chrome.append(k)
+                if (e["type"] in ("principled", "matte") and e.get("metallic") is not None
+                        and e["metallic"][1] <= F["c9_leather_metallic_max"]
+                        and (e.get("rough") is None or e["rough"][0] >= F["c9_leather_rough_min"])
+                        and _hi(e.get("transmission")) < 0.5
+                        and (e.get("base_linked") or (e.get("base") is not None
+                                                      and float(luma(np.array(e["base"]))) <= F["c9_leather_dark_luma"]))):
+                    leather.append(k)
+            if mat_transmissive(f, F["c9_glass_transmission"]):
+                glass.append(k)
+        chrome, leather, glass = (sorted(set(x)) for x in (chrome, leather, glass))
+        s = (bool(chrome) + bool(leather) + bool(glass)) / 3.0
+        out["multi_material_craft"] = (6.0, s, {"chrome": chrome[:8], "dark_dielectric": leather[:8], "lens_glass": glass[:8]})
+        nobj, nmat = len(self.hero), len(hm)
+        s_parts = ramp(max(nobj / F["c9_parts_pass"], nmat / F["c9_mats_pass"]), 1.0, 0.3)
+        red_mats = [k for k, m in hm.items() if mat_is_red(material_facts(m))]
+        red_px = 0
+        px = self.v3_hero_px() if self.final is not None else None
+        if px is not None:
+            hue, sat, val = rgb_to_hsv(px)
+            red_px = int((((hue <= 15) | (hue >= 345)) & (sat >= F["c9_red_px_sat"]) & (val >= F["c9_red_px_val"])).sum())
+        red = bool(red_mats) or red_px >= F["c9_red_px_min"]
+        out["detailed_assembly"] = (5.0, 0.6 * s_parts + 0.4 * red, {"hero_objects": nobj, "hero_materials": nmat,
+                                                                     "red_materials": red_mats[:5], "red_pixels": red_px})
+        if self.final is not None:
+            bg = self.v3_bg_p50()
+            clip = float(clipped(self.final).mean())
+            hp = self.v3_hero_px()
+            Yh = luma(hp) if hp is not None else luma(self.final).ravel()
+            rng = float(np.percentile(Yh, 90) - np.percentile(Yh, 10))
+            s = (0.4 * ramp(bg, F["c9_bg_p50_pass"], F["c9_bg_p50_zero"]) + 0.3 * ramp(clip, F["c9_clip_pass"], F["c9_clip_zero"])
+                 + 0.3 * ramp(rng, F["c9_range_pass"], F["c9_range_zero"]))
+            out["studio_finish"] = (5.0, s, {"bg_luma_p50": bg, "clipped_frac": clip, "hero_p90_minus_p10": rng})
+        return out
+
+    # ------------------------------------------------------------------ challenge 10
+    def c10_analysis(self):
+        """Per-frame evaluated sphere centres (mesh bbox centre, so pivot-parented balls work) and camera
+        position over the scene frame range; read before any harness render touches the scene."""
+        scene = self.scene
+        req = self.ch["required_objects"]
+        hero_set = set(self.hero_objs)
+        found = {n: self.find_named(n) for n in req}
+        wt = {"exact": 1.0, "case_insensitive": 0.75, "substring": 0.25}
+        name_score = sum(wt.get(k, 0.0) * (1.0 if o in hero_set else 0.5) for o, k in found.values()) / len(req)
+        res = {"names": {n: (o.name if o else None, k, bool(o in hero_set)) for n, (o, k) in found.items()},
+               "name_score": name_score}
+        fs, fe = int(scene.frame_start), int(scene.frame_end)
+        res["frame_range"] = [fs, fe]
+        res["fps"] = scene.render.fps / scene.render.fps_base
+        frames = list(range(fs, fe + 1))
+        if len(frames) > 600:
+            frames = frames[:: int(math.ceil(len(frames) / 600))]
+        balls = {n: o for n, (o, _) in found.items() if o is not None}
+        orig = scene.frame_current
+        cen = {n: [] for n in balls}
+        diam = {}
+        cam = []
+        for f in frames:
+            scene.frame_set(f)
+            dg = bpy.context.evaluated_depsgraph_get()
+            for n, o in balls.items():
+                inf = inspect(o, dg, full=False) if o.type in GEOM_TYPES else None
+                if inf is not None:
+                    cen[n].append(0.5 * (inf["min"] + inf["max"]))
+                    if n not in diam:
+                        diam[n] = float(np.median(inf["dims"]))
+                else:
+                    cen[n].append(np.array(o.evaluated_get(dg).matrix_world.translation))
+            if scene.camera is not None:
+                cam.append(np.array(scene.camera.evaluated_get(dg).matrix_world.translation))
+        scene.frame_set(orig)
+        res["frames_evaluated"] = len(frames)
+        res["diameters_m"] = diam
+        res["centres"] = {n: np.array(v) for n, v in cen.items()}
+        res["camera"] = np.array(cam) if cam else None
+        res["hero_centre"] = 0.5 * (self.hero_lo + self.hero_hi)
+        return res
+
+    def c10(self):
+        F, out = FROZEN_V3, {}
+        a = self.cache["c10"]
+        diam = a["diameters_m"]
+        C = a["centres"]
+        dv = np.array(list(diam.values())) if diam else np.array([])
+        mean_d = float(dv.mean()) if len(dv) else float("nan")
+        s_d = float(np.mean([band(d, *F["c10_ball_diam_m"], F["c10_ball_diam_soft"]) for d in dv])) if len(dv) else 0.0
+        cv = float(dv.std() / max(dv.mean(), 1e-9)) if len(dv) >= 2 else float("nan")
+        s_eq = ramp(cv, F["c10_diam_cv_pass"], F["c10_diam_cv_zero"]) if len(dv) >= 2 else 0.0
+        cradle = float((self.hero_hi - self.hero_lo).max()) if self.hero else float("nan")
+        s = (0.4 * a["name_score"] + 0.3 * (0.5 * s_d + 0.5 * s_eq) * len(dv) / 5.0
+             + 0.3 * band(cradle, *F["c10_cradle_m"], F["c10_cradle_soft"]))
+        out["spheres_and_scale"] = (4.0, s, {"found": a["names"], "diameters_m": diam, "diameter_cv": cv,
+                                             "cradle_max_dim_m": cradle})
+        # --- energy transfer: outer balls swing, the middle one stays at equilibrium
+        travel = {}
+        for n, P in C.items():
+            if len(P):
+                rest = P[int(np.argmin(P[:, 2]))]
+                travel[n] = float(np.linalg.norm(P - rest, axis=1).max())
+        if all(k in travel for k in ("Ball_1", "Ball_3", "Ball_5")) and np.isfinite(mean_d):
+            t1, t5, t3 = travel["Ball_1"] / mean_d, travel["Ball_5"] / mean_d, travel["Ball_3"]
+            outer = max(travel["Ball_1"], travel["Ball_5"])
+            ratio = t3 / outer if outer > 1e-9 else float("inf")
+            s = (0.35 * ramp(t1, F["c10_outer_travel_pass"], F["c10_outer_travel_zero"])
+                 + 0.35 * ramp(t5, F["c10_outer_travel_pass"], F["c10_outer_travel_zero"])
+                 + 0.30 * (ramp(ratio, F["c10_center_ratio_pass"], F["c10_center_ratio_zero"]) if outer > 1e-9 else 0.0))
+            det = {"travel_m": travel, "ball1_travel_diam": t1, "ball5_travel_diam": t5, "ball3_over_outer": ratio}
+        else:
+            s, det = 0.0, {"error": "Ball_1 / Ball_3 / Ball_5 not all found", "travel_m": travel}
+        out["energy_transfer_motion"] = (6.0, s, det)
+        # --- no interpenetration, no teleport pops
+        names = [n for n in self.ch["required_objects"] if n in C and len(C[n])]
+        if len(names) >= 2 and np.isfinite(mean_d):
+            P = np.stack([C[n] for n in names], 1)  # frames x balls x 3
+            dmin, where = float("inf"), None
+            for i in range(len(names)):
+                for j in range(i + 1, len(names)):
+                    dd = np.linalg.norm(P[:, i] - P[:, j], axis=1)
+                    k = int(np.argmin(dd))
+                    if dd[k] < dmin:
+                        dmin, where = float(dd[k]), [names[i], names[j], int(a["frame_range"][0] + k)]
+            rel = dmin / mean_d
+            pops = {}
+            for n in names:
+                d = np.linalg.norm(np.diff(C[n], axis=0), axis=1)
+                cnt = 0
+                for i in range(len(d)):
+                    neigh = np.concatenate([d[max(0, i - 2):i], d[i + 1:i + 3]])
+                    ref = float(np.median(neigh)) if len(neigh) else 0.0
+                    if d[i] > F["c10_pop_min_rel"] * mean_d and d[i] > F["c10_pop_factor"] * ref + 1e-4:
+                        cnt += 1
+                pops[n] = cnt
+            tot = sum(pops.values())
+            s = (0.6 * ramp(rel, F["c10_min_dist_pass"], F["c10_min_dist_zero"])
+                 + 0.4 * (1.0 if tot == 0 else (0.5 if tot == 1 else 0.0)))
+            det = {"min_centre_dist_over_diam": rel, "closest_pair_frame": where, "pops_per_ball": pops}
+        else:
+            s, det = 0.0, {"error": "fewer than 2 spheres found"}
+        out["no_interpenetration_or_pops"] = (5.0, s, det)
+        # --- smooth camera orbit + video
+        n = a["frame_range"][1] - a["frame_range"][0] + 1
+        probe = self.mp4_probe()
+        s_v = ((1.0 if n >= self.ch["animation"]["min_frames"] else 0.0)
+               + (1.0 if abs(a["fps"] - 24.0) < 1e-3 else 0.0)
+               + (1.0 if (probe is None or probe.get("ok")) else 0.0)) / 3.0
+        cam = a["camera"]
+        det = {"frames": n, "fps": a["fps"], "mp4": probe or "ffprobe unavailable (size gate only)"}
+        s_o = s_sm = 0.0
+        if cam is not None and len(cam) >= 3:
+            hc = a["hero_centre"]
+            v = cam[:, :2] - hc[:2]
+            az = np.degrees(np.unwrap(np.arctan2(v[:, 1], v[:, 0])))
+            rad = np.linalg.norm(v, axis=1)
+            sweep = float(az.max() - az.min())
+            rvar = float((rad.max() - rad.min()) / max(rad.mean(), 1e-9))
+            steps = np.abs(np.diff(az))
+            mean_step = sweep / max(len(steps), 1)
+            limit = 3.0 * mean_step + F["c10_orbit_step_slack_deg"]
+            max_step = float(steps.max()) if len(steps) else 0.0
+            s_o = (band(sweep, *F["c10_orbit_deg"], F["c10_orbit_soft_deg"])
+                   * ramp(rvar, F["c10_orbit_radius_var_pass"], F["c10_orbit_radius_var_zero"]))
+            s_sm = ramp(max_step / max(limit, 1e-9), 1.0, 2.0) if sweep >= 1.0 else 0.0
+            det.update(azimuth_sweep_deg=sweep, radius_variation=rvar, max_step_deg=max_step, step_limit_deg=limit)
+        else:
+            det["camera"] = "no active camera samples"
+        det["filmstrip"] = self.result["artifacts"].get("eval_filmstrip.png")
+        out["smooth_camera_orbit_and_mp4"] = (5.0, 0.3 * s_v + 0.4 * s_o + 0.3 * s_sm, det)
+        return out
+
     # ------------------------------------------------------------------ orchestration
     def run_metric(self, bucket, name, fn, weight):
         t = time.time()
@@ -1775,12 +2389,13 @@ class Scorer:
             return
         self.collect()
         # renders in the delivered look first (they read the untouched scene) ...
-        if self.cid == "c4_robot_arm":
+        if self.cid in ANIMATED_CHALLENGES:
+            key = "c4" if self.cid == "c4_robot_arm" else "c10"
             try:
-                self.cache["c4"] = self.c4_analysis()
+                self.cache[key] = self.c4_analysis() if key == "c4" else self.c10_analysis()
             except Exception as e:  # noqa: BLE001
-                self.result["errors"].append(f"c4 analysis: {type(e).__name__}: {e}")
-                self.cache["c4"] = None
+                self.result["errors"].append(f"{key} analysis: {type(e).__name__}: {e}")
+                self.cache[key] = None
             try:
                 self.cache["match"] = self.filmstrip()
             except Exception as e:  # noqa: BLE001
@@ -1792,7 +2407,9 @@ class Scorer:
             except Exception as e:  # noqa: BLE001
                 self.result["errors"].append(f"rerender: {type(e).__name__}: {e}")
         spec = {"c1_pocket_synth": self.c1, "c2_dotted_pitcher": self.c2, "c3_blue_hour_pavilion": self.c3,
-                "c4_robot_arm": self.c4, "c5_magma_core": self.c5}[self.cid]
+                "c4_robot_arm": self.c4, "c5_magma_core": self.c5,
+                "c6_daylight_reading_nook": self.c6, "c7_espresso_glass": self.c7, "c8_jade_sculpt": self.c8,
+                "c9_vintage_rangefinder": self.c9, "c10_kinetic_pendulum": self.c10}[self.cid]
         if self.cid == "c2_dotted_pitcher":  # UV-swap render also needs the untouched look
             self.run_specific(spec)
         # ... then the ID mask render, which overrides materials / lights / world.
@@ -1809,6 +2426,9 @@ class Scorer:
         if self.cid == "c4_robot_arm" and self.cache.get("c4") is None:
             self.result["challenge_specific"]["error"] = {"points": 0.0, "max": 20.0, "score": 0.0,
                                                           "detail": {"error": "c4 analysis failed"}}
+        elif self.cid == "c10_kinetic_pendulum" and self.cache.get("c10") is None:
+            self.result["challenge_specific"]["error"] = {"points": 0.0, "max": 20.0, "score": 0.0,
+                                                          "detail": {"error": "c10 analysis failed"}}
         elif self.cid != "c2_dotted_pitcher":
             self.run_specific(spec)
         u = sum(v["points"] for v in self.result["universal"].values())
@@ -1822,20 +2442,33 @@ def parse_args(argv):
     ap.add_argument("--challenge", required=True)
     ap.add_argument("--dir", required=True, help="run directory holding final.png / scene.blend (/ animation.mp4)")
     ap.add_argument("--out", required=True, help="score JSON path")
-    ap.add_argument("--challenges", default=os.path.join(HERE, "challenges.json"))
+    ap.add_argument("--challenges", default=None,
+                    help="challenge file (default: search challenges.json (c1-c5) then challenges_v3.json (c6-c10))")
     return ap.parse_args(argv)
+
+
+CHALLENGE_FILES = (os.path.join(HERE, "challenges.json"), os.path.join(HERE, "challenges_v3.json"))
+
+
+def find_challenge(cid, path=None):
+    """(challenge dict, path of the file that defines it); searches both frozen sets by default."""
+    known = []
+    for p in ([path] if path else CHALLENGE_FILES):
+        with open(p) as fh:
+            spec = json.load(fh)
+        for c in spec["challenges"]:
+            if c["id"] == cid:
+                return c, os.path.abspath(p)
+            known.append(c["id"])
+    raise SystemExit(f"unknown challenge {cid!r}; known: {known}")
 
 
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     args = parse_args(argv)
-    with open(args.challenges) as fh:
-        spec = json.load(fh)
-    chal = next((c for c in spec["challenges"] if c["id"] == args.challenge), None)
-    if chal is None:
-        raise SystemExit(f"unknown challenge {args.challenge!r}; known: {[c['id'] for c in spec['challenges']]}")
+    chal, chal_path = find_challenge(args.challenge, args.challenges)
     out = os.path.abspath(args.out)
-    sc = Scorer(args, chal, os.path.abspath(args.challenges))
+    sc = Scorer(args, chal, chal_path)
     write_json(out, dict(sc.result, status="incomplete (scorer did not finish; counts as 0/40)"))
     try:
         sc.score()

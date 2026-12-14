@@ -1,0 +1,91 @@
+{
+  "schema": "blenduh-evals/challenges@3",
+  "frozen": "2026-12-14",
+  "source": "held-out generalization set C6-C10, frozen before any blenduh v3.0 tool change",
+  "blender": "5.3.1",
+  "protocol": {
+    "arms": {
+      "A": {"id": "baseline", "label": "BASELINE (NO SKILL)", "skill_installed": false, "extra_instruction": null},
+      "A_prime": {"id": "baseline_generic", "label": "BASELINE + GENERIC LOOP", "skill_installed": false,
+                  "extra_instruction": "Iterate: render often, open and look at every render you make, list the visible defects, and fix them before delivering."},
+      "B": {"id": "with_skill", "label": "WITH BLENDUH SKILL", "skill_installed": true, "extra_instruction": null}
+    },
+    "same_for_every_arm": ["model", "effort", "harness", "Blender binary", "prompt", "output contract", "budget"],
+    "baseline_isolation": "Run Baseline arms from an empty /tmp working directory outside this repository so AGENTS.md / repo files cannot leak into Baseline context.",
+    "budget": {"wall_minutes": 45, "assets": "procedural only, no downloaded assets"},
+    "runs_per_arm_per_challenge": 3,
+    "execution": "one run at a time",
+    "failure_scoring": "a crash, timeout or missing deliverable scores 0/40 and is never dropped",
+    "score_command": "/Applications/Blender.app/Contents/MacOS/blender --background --factory-startup --python-exit-code 3 --python evals/metrics.py -- --challenge <id> --dir <run_dir> --out <score_json>",
+    "objective_points": 40,
+    "blind_visual_points": 60,
+    "pre_registered_failure": "pooled portfolio win rate under 65% against A, or any loss to A_prime, is reported as the skill not working",
+    "contract_preamble": "Work in Blender 5.3.1 headless. Deliver into the run directory you are given (out/): final.png at the exact resolution below, and scene.blend saved with the subject inside a collection named HERO and an active scene camera. Use procedural content only."
+  },
+  "template_overlap_policy": "Held-out generalization set: no challenge shares a subject with a shipped template (studio_hero.py, exterior_arch.py). Studio staging is the only shared element where noted.",
+  "challenges": [
+    {
+      "id": "c6_daylight_reading_nook",
+      "title": "Daylight reading nook (interior architecture, bounce light)",
+      "prompt": "Interior architectural photograph of a sunlit Scandinavian reading nook about 4 × 3.5 m: warm oak floorboards, a sculpted upholstered linen armchair with wooden legs, a low side table with a ceramic mug, a woven area rug, and a tall floor-to-ceiling mullioned window with a translucent sheer linen curtain. Warm late-afternoon sunlight casts angled window-frame light and shadow patterns across the floor and plaster wall, with soft natural bounce light filling the room.",
+      "known_baseline_failure": "flat grey room, no sun patterns, opaque curtain",
+      "template_overlap": "none",
+      "template_overlap_note": "exterior_arch.py is an outdoor daylight pergola; no template builds an interior, furniture or a sheer curtain.",
+      "deliverables": {"final.png": {"resolution": [1920, 1080]}, "scene.blend": {"hero_collection": "HERO", "active_camera": true}},
+      "exposure_band_hero_p50": [0.08, 0.78],
+      "framing_edge_touch_waived": true,
+      "held_out": "interior scale / sun-vs-bounce contrast / roughness spread / sheer translucency"
+    },
+    {
+      "id": "c7_espresso_glass",
+      "title": "Iced espresso glass (refraction, liquid, backlit optics)",
+      "prompt": "Macro studio hero shot of a clear double-walled borosilicate glass about 9 cm tall resting on a dark walnut coaster, filled with layered iced espresso—rich dark coffee at the bottom swirling into creamy milk near the top—with two slightly melted clear ice cubes floating near the rim. Moody dark backdrop with warm backlit rim lighting from behind-right so the glass walls, liquid refraction, and glowing amber coffee edge read clearly.",
+      "known_baseline_failure": "opaque grey glass and black liquid",
+      "template_overlap": "none",
+      "template_overlap_note": "studio_hero.py's dark studio staging is the only shared element; no template builds glass, liquid or ice.",
+      "deliverables": {"final.png": {"resolution": [1920, 1080]}, "scene.blend": {"hero_collection": "HERO", "active_camera": true}},
+      "exposure_band_hero_p50": [0.04, 0.68],
+      "framing_edge_touch_waived": false,
+      "held_out": "vessel scale / physical transmission + IOR + bounces / warm amber liquid on dark backdrop / layered assembly"
+    },
+    {
+      "id": "c8_jade_sculpt",
+      "title": "Jade owl (organic sculpt, subsurface scattering)",
+      "prompt": "Gallery hero shot of a hand-carved celadon nephrite jade owl figurine about 18 cm tall with smooth flowing contours, subtle carved wing feathers and brow ridges, resting on a beveled dark rosewood plinth against a dark neutral gallery backdrop. Soft directional side-back gallery light so the thinner edges around the ears, beak, and wing tips glow softly with warm-green subsurface translucency while the thicker core stays deeper jade green.",
+      "known_baseline_failure": "opaque green plastic blob",
+      "template_overlap": "none",
+      "template_overlap_note": "studio_hero.py's dark staging is the only shared element; no template sculpts an organic figure or uses subsurface scattering.",
+      "deliverables": {"final.png": {"resolution": [1920, 1080]}, "scene.blend": {"hero_collection": "HERO", "active_camera": true}},
+      "exposure_band_hero_p50": [0.05, 0.70],
+      "framing_edge_touch_waived": false,
+      "held_out": "figurine scale / subsurface enabled / smooth manifold sculpt / celadon tone + SSS gradient on dark backdrop"
+    },
+    {
+      "id": "c9_vintage_rangefinder",
+      "title": "Vintage rangefinder (curved hard-surface, chrome, leatherette, optics)",
+      "prompt": "Three-quarter studio hero shot of a classic compact 35 mm rangefinder camera about 14 × 8 × 6 cm on a dark charcoal seamless sweep: satin-chrome top plate with engraved shutter-speed dial, advance lever, hotshoe, and red-accented shutter button; pebble-grained black leatherette body wrap; viewfinder windows; and a recessed machined black-and-silver lens barrel with multi-element curved glass optics showing subtle green/magenta anti-reflective coating tint.",
+      "known_baseline_failure": "a grey box with a cylinder and no chrome or glass",
+      "template_overlap": "none",
+      "template_overlap_note": "studio_hero.py's dark sweep is the only shared element; no template builds a camera body, chrome, leatherette or lens glass.",
+      "deliverables": {"final.png": {"resolution": [1920, 1080]}, "scene.blend": {"hero_collection": "HERO", "active_camera": true}},
+      "exposure_band_hero_p50": [0.05, 0.70],
+      "framing_edge_touch_waived": false,
+      "held_out": "body dimensions + aspect / chrome + leatherette + lens glass / part count + red accent / dark sweep, clipping, tonal range"
+    },
+    {
+      "id": "c10_kinetic_pendulum",
+      "title": "Newton's cradle (physics/kinematic animation, camera orbit)",
+      "prompt": "Animate a 120-frame (24 fps, 1280×720) studio hero sequence of a brass-and-walnut Newton's cradle (beveled wooden base, twin arched brushed-brass rails, and 5 polished chrome steel spheres named `Ball_1` through `Ball_5` suspended on taut thin V-wires) executing two clean outer-ball impacts and energy transfers, while the camera performs a smooth, gentle 15-degree horizontal studio orbit around the cradle. Deliver `animation.mp4`, hero still `final.png`, and `scene.blend`.",
+      "known_baseline_failure": "spheres swinging together or passing through each other, static camera",
+      "template_overlap": "none",
+      "template_overlap_note": "No template animates anything; studio staging is the only shared element.",
+      "deliverables": {"final.png": {"resolution": [1280, 720]}, "scene.blend": {"hero_collection": "HERO", "active_camera": true},
+                       "animation.mp4": {"min_bytes": 10240}},
+      "animation": {"frames": 120, "fps": 24, "min_frames": 100},
+      "required_objects": ["Ball_1", "Ball_2", "Ball_3", "Ball_4", "Ball_5"],
+      "exposure_band_hero_p50": [0.05, 0.72],
+      "framing_edge_touch_waived": false,
+      "held_out": "sphere names/diameters + cradle scale / outer-ball energy transfer / no interpenetration or pops / smooth camera orbit + mp4 + harness 8-frame filmstrip (eval_filmstrip.png)"
+    }
+  ]
+}

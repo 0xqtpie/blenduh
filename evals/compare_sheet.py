@@ -6,7 +6,8 @@ Runs with plain ``python3`` (or inside Blender). Never imports blenduh.
       --arm baseline=runs/c1/A/r1 --arm with_skill=runs/c1/B/r1 --out runs/c1/compare [--seed 7]
 
 An arm is ``NAME=PATH``; PATH is a run directory (``final.png`` plus, when every arm has them,
-the harness artefacts ``eval_uv_swap.png`` / ``eval_filmstrip.png`` as extra rows) or a single PNG.
+the harness artefacts ``eval_uv_swap.png`` (c2) / ``eval_filmstrip.png`` (c4, c10: the 8-frame motion
+strip written by ``metrics.py``) as extra rows) or a single PNG. Works unchanged for c1-c10.
 Known names get the protocol labels: ``baseline`` -> BASELINE (NO SKILL), ``with_skill`` ->
 WITH BLENDUH SKILL, ``baseline_generic`` -> BASELINE + GENERIC LOOP.
 
