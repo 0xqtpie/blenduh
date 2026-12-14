@@ -24,6 +24,10 @@ dom.data.materials.append(m); dom.hide_select = True            # not in HERO: a
 - The domain must be closed with outward normals, sized to the visible area plus the light path. Indoors, fit it to the room interior. The camera may sit inside it (Cycles handles that).
 - Keep the domain out of `HERO`: it would dominate framing bounds and the geometry audit.
 - **Heterogeneous mist:** Texture Coordinate `Object` → Noise (scale 1–2, detail 3–4) → Map Range (0.4–0.7 → 0.2×–1.8× density) → Density. This costs nothing extra in unbiased mode. Use real geometry, not volume noise, for dust motes.
+- **Set dressing shortcut:** `B.mist_volume("Mist", size=(24, 24, 2.2), density=0.035)` builds this bounded domain for you (height falloff, noise wisps, soft edges, `exclude_box=` to keep an interior clear, `emission_strength=` for heat-lit smoke).
+  Pair it with `B.terrain_patch` (flat inside `flat_radius`), `B.tree_line` / `B.pine_tree` (organic pines with sky gaps, not cones) and `B.scatter(name, terrain, [rocks], avoid=hero)` (GN Poisson, sources hidden) so exteriors never sit on a stark flat horizon.
+  All are idempotent by name and deterministic per `seed`. Volume objects are tagged `blendy_volume` so `render(clay=True)` hides them.
+  Keep mist density 0.03–0.05 per metre over a 2–3 m tall slab; the sun and sky must still read through it.
 - **Exponential height fog:** `Geometry.Position` → Separate Z → divide by −H (falloff height 2–10 m) → Exponent → × base density → Density. Clip the domain top at 4–5 H. `Position` keeps the fog fixed in the world; use `Texture Coordinate.Object` to make it travel with the domain.
 - Phase functions: `ShaderNodeVolumeScatter.phase` ∈ `HENYEY_GREENSTEIN` (fog, shafts, smoke), `FOURNIER_FORAND` (seawater), `DRAINE`, `RAYLEIGH` (clear-air blue), `MIE` (droplets, `Diameter` µm). Principled Volume is always HG.
 
@@ -88,9 +92,9 @@ Wet-read cues, in order of impact:
 ## 5. Glow, lava and embers under AgX
 
 - Start from `B.material(core, "obsidian_magma")` (strength 2.8):
-  - jet-black glossy obsidian plates (albedo 0.003, roughness 0.03–0.08, IOR 1.52, coat 0.85) with a faint conchoidal bump;
-  - Voronoi `DISTANCE_TO_EDGE` fissures on a 2-layer fBm domain warp (detail 6, roughness 0.65): jagged, branching cracks plus hairlines, never soccer-ball cells;
-  - deep crimson (0.85, 0.02, 0) → molten orange (1.0, 0.22, 0.01) → hot amber (1.0, 0.48, 0.04) ramp, emission scaled by crack heat. `crack_scale_m` = plate size (default 0.12 m).
+  - jet-black ultra-glossy obsidian plates (albedo 0.002, roughness 0.025–0.06, IOR 1.52, coat 0.9 @ 0.02) with a faint conchoidal bump;
+  - bold Voronoi `DISTANCE_TO_EDGE` fissures (width 0.08) on a 2-layer fBm domain warp (detail 6, roughness 0.65): jagged, branching tectonic cracks plus sparse 25 %-strength hairlines on a `cs/2.2` lattice, never soccer-ball cells or busy marbling;
+  - deep crimson (0.85, 0.02, 0) → molten orange (1.0, 0.22, 0.01) → hot amber (1.0, 0.48, 0.04) ramp (amber top stop (1.0, 0.42, 0.03), so AgX never rolls cores to white), emission scaled by crack heat. `crack_scale_m` = plate size (default 0.16 m).
 - **Keep the orange-red:** AgX desaturates highlights toward white as they approach its ceiling.
   - Hold effective emission at roughly 2–6 on the cracks. Keep the hue from the ramp or Blackbody 1200–1600 K; above ~2000 K reads yellow-white.
   - Check the `B.render(...)` stats: clipped under 3% and `IMG_SATURATED_HIGHLIGHTS` absent.

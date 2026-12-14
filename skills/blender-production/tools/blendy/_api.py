@@ -23,6 +23,8 @@ MODULE_ORDER = (
     ("uv_inspect", "uv (Tool 4)"),
     ("camera", "camera, render, review, deliver (Tool 5)"),
     ("motion", "motion & rigging (Tool 6)"),
+    ("graphics", "graphics: decals, labels, panel art (Tool 7)"),
+    ("environment", "environment: trees, terrain, scatter, mist (Tool 8)"),
 )
 
 # Flat convenience aliases exported by ``blendy/__init__.py`` (alias -> target verb).

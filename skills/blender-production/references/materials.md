@@ -28,10 +28,10 @@
 | `rubber_matte` | dielectric | none | 0.58–0.78 | albedo 0.032, faint sheen |
 | `rubber_translucent` | dielectric | none | 0.34–0.50 | smoky silicone (0.14, 0.15, 0.17), Random Walk SSS 0.65 @ 8 mm (synth pads, gummy parts; never chalk white unlit) |
 | `obsidian_gloss` | dielectric | none | 0.03–0.12 | albedo 0.03, coat 0.6 @ 0.02 |
-| `clear_glass` | glass | none | 0.008–0.016 | architectural glazing: IOR 1.48, Transmission 0.96, **Thin Wall on by default** (`thin_wall=False` for solid glass), shadow rays pass via Light Path `Is Shadow Ray` → Transparent BSDF (`shadow_transparent=False` to disable), dispersion 0.35 @ Abbe 58.6 |
+| `clear_glass` | glass | none | 0.008–0.016 | architectural glazing: IOR 1.48, Transmission 1.0 (v2.0: no milky diffuse haze when backlit), **Thin Wall on by default** (`thin_wall=False` for solid glass), shadow rays pass via Light Path `Is Shadow Ray` → Transparent BSDF (`shadow_transparent=False` to disable), dispersion 0.35 @ Abbe 58.6 |
 | `frosted_glass` | glass | `frosted_glass` | 0.20–0.34 | sand-blast micro bump |
 | `emissive` | emissive | none | 0.14–0.24 | 3000 K, strength 2.5; override `temp_k=`, `strength=` |
-| `obsidian_magma` | emissive | `obsidian_magma` | 0.03–0.08 | jet-black glass (0.003, 0.003, 0.004), IOR 1.52, coat 0.85 @ 0.03; domain-warped crimson → orange → amber fissures, strength 2.8 |
+| `obsidian_magma` | emissive | `obsidian_magma` | 0.025–0.06 | jet-black glass (0.002, 0.002, 0.003), IOR 1.52, coat 0.9 @ 0.02; bold 0.16 m tectonic plates, wide 0.08 crimson → orange → amber fissures + sparse 25 % hairlines, amber top stop so AgX never clips cores white, strength 2.8 |
 
 ```python
 m = B.material(body, "anodized_aluminum", color="#2b2f36", wear=0.15, smudge=0.2)
@@ -47,7 +47,12 @@ B.audit_materials()        # MAT_MISSING / ILLEGAL_ALBEDO / MID_METALLIC / ZERO_
 - Reruns rebuild the material in place (never `.001`).
 - `MAT_SINGLE_HERO` warns when several hero parts share one material. Split body and trim.
 
-**Imperfections (any material):** `wear` (0..1) = chipped convex edges: brighter base, roughness +0.22, bump step. `smudge` = handling marks, roughness ±0.12·smudge. `dust` = matte layer on faces with normal Z > 0.65, roughness pulled toward 0.85. `scale_m` sets the base feature size. Wear follows use: handles polished, crevices dirty, tops dusty. Typical values: 0.1–0.25 for "used", above 0.5 for "abandoned". `B.add_imperfections(mat, wear=, smudge=, dust=)` splices them onto any existing material.
+**Imperfections (any material):** `wear` (0..1) = chipped convex edges: brighter base, roughness +0.22, bump step. `smudge` = handling marks, roughness ±0.12·smudge. `dust` = matte layer on faces with normal Z > 0.65, roughness pulled toward 0.85. `scale_m` sets the base feature size. Wear follows use: handles polished, crevices dirty, tops dusty. Typical values: 0.1–0.25 for "used", above 0.5 for "abandoned". **Metals (Metallic > 0.5) wear clean:** `wear` becomes a chip-free Bevel edge polish toward the bare-metal Specular Tint (roughness −0.04, no bump, Cycles-only), and `smudge` is smooth ≥ 8 cm roughness noise of ±0.05·smudge — never blotches. Pass `wear_color=` to force the chipped-paint look. `B.add_imperfections(mat, wear=, smudge=, dust=)` splices them onto any existing material.
+
+**Printed graphics (legends, labels, screens, dot glazes):** never model text as geometry or hand-paint a texture.
+`cv = B.decal_canvas(1280, 480, bg=None)` gives an anti-aliased sRGB RGBA canvas (normalized, y-down) with chainable `.text`, `.tick_ring`, `.waveform`, `.grid`, `.dot_grid`, `.rounded_rect`, `.circle`, `.line`, `.arc`.
+`B.apply_decal(obj, cv)` packs it and composites it over the existing material on the `+Z` face only (`plane="XZ"` → `-Y` front; stack several; reruns rebuild in place). Ink gets its own roughness / metallic 0.
+`emissive_strength=3.0` makes a glowing OLED/LCD display; `use_uv=True` wraps a REPEAT pattern through the UV map (lathe cups, vases).
 
 ## 2. Physical bounds
 
@@ -92,7 +97,7 @@ Replaces the material's tree with a macro (0.3–2 m) + meso (identity) + micro 
 | `woven_fabric` | `scale_m=0.003`, `sheen_weight=0.8`, `secondary_color` | linen, cotton, upholstery |
 | `wet_surface` | `wetness=0.45`, `puddle_size_m=0.8`, `scale_m=0.008` | wet stone and asphalt: puddles roughness 0.03–0.05, dry 0.82–0.90, water coat IOR 1.33 |
 | `frosted_glass` | `roughness=0.32`, `ior=1.5`, `thin_wall=False`, `tint` | etched glass |
-| `obsidian_magma` | `crack_scale_m=0.12`, `crack_width=0.06`, `emission_strength=2.8`, `obsidian_roughness=(0.03, 0.08)`, `coat_weight=0.85` | jagged, branching lava fissures (2-layer fBm domain warp + hairlines) in black glass |
+| `obsidian_magma` | `crack_scale_m=0.16`, `crack_width=0.08`, `emission_strength=2.8`, `obsidian_roughness=(0.025, 0.06)`, `base_color=(0.002, 0.002, 0.003)`, `coat_weight=0.9` | jagged, branching lava fissures (2-layer fBm domain warp + hairlines) in black glass |
 | `uv_dot_grid` | `coords="UV"`, `repeat_u=12`, `repeat_v=12`, `dot_radius=0.28`, `dot_color="#1d3f9b"`, `shape="dots"\|"stripes"\|"checker"` | dots and labels that must stay round |
 
 Object coordinates: Mapping Scale = 1 / feature size, so a 5 mm ring stays 5 mm on any unit-scale object. Apply scale first, because object space ignores it. Procedural 3D noise never tiles, so triplanar projection is unnecessary.

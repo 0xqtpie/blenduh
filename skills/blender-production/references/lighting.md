@@ -11,8 +11,8 @@
 
 | Preset | What it builds | World | View exposure | Use for |
 |---|---|---|---|---|
-| `softbox_product` | 4800 K key softbox (spread 75°), 7000 K fill `key_fill_stops` under, 6500 K rim strip light-linked to the hero, 5600 K overhead disk, black negative-fill card | split: dark camera backdrop + 0.2 vertical studio dome for reflections | 0 (rig carries a −1.5 EV studio gain) | products, props, look-dev |
-| `dramatic_rim` | narrow teal RGB rim + 2200 K warm kicker grazing from behind (azimuth ±130°, elevation ~28°/22°, both hero-linked, spread 45°) + dim raking 4200 K key; −1.8 EV vs v1 | flat, strength 0.015 | 0 | moody, sci-fi, silhouettes; glossy black glass stays jet-black in the centre with rims on the silhouette. `split=False` gives neutral 6500 K rims |
+| `softbox_product` | 4800 K key softbox (spread 75°), 7000 K fill `key_fill_stops` under, 6500 K rim strip light-linked to the hero, 5600 K soft radial-gradient **reflection (sheen) card** on the camera's mirror ray off flat top plates (hero light- + shadow-linked, so anodized / brushed tops read silver and the backdrop stays dark; `sheen_strength=`), black negative-fill card | split: dark camera backdrop + 0.2 vertical studio dome for reflections | 0 (rig carries a −1.5 EV studio gain) | products, props, look-dev |
+| `dramatic_rim` | narrow teal RGB rim + 2200 K warm kicker grazing from behind (azimuth ±130°, elevation ~28°/22°, both hero-linked, spread 45°) + dim raking 4200 K key, all three **soft radial-gradient cards** (centre-to-edge SMOOTHSTEP falloff, +1.6× watts; no hard white rectangles in glossy black); −1.8 EV vs v1 | flat, strength 0.015 | 0 | moody, sci-fi, silhouettes; glossy black glass stays jet-black in the centre with rims on the silhouette. `split=False` gives neutral 6500 K rims |
 | `window_light` | warm 4300 K raking sun (angle 2°), 6200 K window softbox, cool 7500 K bounce | flat interior (0.03) | 0 | still life, food, tabletop |
 | `daylight_arch` | `MULTIPLE_SCATTERING` sky, sun 48°, disc on | sky | **−4.3** | architecture, exteriors |
 | `golden_hour` | sky, sun 5°, air 1.2, aerosol 3.0, sun 0.8° | sky | **−3.0** | warm low-sun exteriors |
@@ -31,7 +31,8 @@ B.audit_lighting()
 
 - **Subject scaling.** The numbers are authored for a 1 m bounding-box diagonal: sizes and distances × diag, watts × diag². `subject` may be an object, a list, or `None` (→ `B.hero_objects()` → 1 m cube). Rig **after** placing the geometry.
 - `key_azimuth` is measured from the camera side (−Y) toward camera-left. 30–50° gives the classic 3/4 key. Side or back light reads as form; a light behind the camera flattens everything.
-- Re-running replaces every `BlendyLight_*` object. `light_rig` sets `scene.view_settings.exposure` (preset value + `exposure_offset`), so set exposure through `exposure_offset` or after the call.
+- Re-running replaces every `BlendyLight_*` object. `light_rig` sets `scene.view_settings.exposure` (preset value + `exposure_offset`), so set exposure through `exposure_offset` or after the call. `preserve_exposure=True` keeps the scene's current exposure (+ `exposure_offset`) instead, e.g. when re-rigging a calibrated shot.
+- Gradient cards are Cycles light node trees (`Geometry.Parametric` → radial SMOOTHSTEP → Emission Strength); EEVEE ignores light node trees and shows them as uniform cards.
 - **Backdrops** (`B.BACKDROP_KINDS`): `sweep` (cove radius about 1.5× subject), `table`, `terrace`, `ground`. All are solid slabs, never zero-thickness planes, and tagged as support surfaces for the geometry audit. Keep sweep albedo at 0.40–0.45 for high-key work and 0.05 for moody; never 0.9+ white, which clips and kills separation.
 - `audit_lighting` codes: `LIGHT_NONE`, `LIGHT_WORLD_ONLY`, `LIGHT_DEFAULT_POINT` (factory 1000 W point), `LIGHT_HARD_ZERO_SIZE`, `LIGHT_WORLD_WASHOUT`, `LIGHT_FLAT_RATIO`, `LIGHT_EXPOSURE_SKY`, `LIGHT_EXPOSURE_EXTREME`.
 

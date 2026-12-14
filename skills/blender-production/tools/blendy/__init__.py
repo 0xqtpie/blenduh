@@ -1,6 +1,6 @@
 """blendy — production Blender 5.x toolkit: ``import blendy as B``.
 
-One flat verb surface over the verified ``_compat`` foundation and the six tools:
+One flat verb surface over the verified ``_compat`` foundation and the eight tools:
 
 * geometry    rounded_box, chamfered_cylinder, lathe, loft, extrude_profile, pipe,
               fuse_organic, array, boolean_cut, place, emboss_text, audit_geometry
@@ -12,6 +12,8 @@ One flat verb surface over the verified ``_compat`` foundation and the six tools
 * motion      set_pivot, parent_at, key, key_with_overshoot, stagger_keys,
               make_armature_chain, analyze_motion, check_joint_integrity,
               check_ground_contact_and_clipping, render_motion_filmstrip, render_mp4
+* graphics    decal_canvas, DecalCanvas, apply_decal
+* environment pine_tree, tree_line, terrain_patch, scatter, mist_volume, PINE_DETAIL_LEVELS
 
 ``B.hero`` is an alias of ``B.hero_objects``. ``B.api_sheet()`` prints the one-line-per-verb
 cheat sheet generated from the code itself. Because the verb ``B.camera`` shadows the
@@ -31,7 +33,8 @@ from ._compat import __all__ as _compat_all
 
 __version__ = "0.2.0"
 
-TOOL_MODULES = ("geometry", "textures", "materials", "uv_inspect", "camera", "motion")
+TOOL_MODULES = ("geometry", "textures", "materials", "uv_inspect", "camera", "motion",
+                "graphics", "environment")
 
 __all__ = list(_compat_all)
 tools = SimpleNamespace(_compat=_compat)

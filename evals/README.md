@@ -33,7 +33,7 @@ A run directory holds `final.png` (exact contract resolution), `scene.blend` (he
 - c2: **UV checker swap** (`eval_uv_swap.png`) plus Jacobian angle and area p95, flipped faces and UV overlap.
 - c3: building scale, glazing with thickness or thin wall, warm-interior vs cool-dusk contrast.
 - c4: required names, timing and mp4, per-frame joint separation, cube transport and rigid carry, pose closure, teleport pops, plus an **8-frame filmstrip** (`eval_filmstrip.png`).
-- c5: sphere scale, top-1 % pixel saturation and warm hue, white clipping (only scored when glow is present), glossy-black obsidian.
+- c5: sphere scale, lava colour (harness 1.1.0: the hottest 20 % of the **warm glow pixels inside the sphere** keep saturation ≥ 0.30 and an orange-red hue, with < 2 % white-clipped core), white clipping (only scored when glow is present), glossy-black obsidian.
 
 Every threshold lives in `FROZEN` in `metrics.py` and is echoed into each score JSON.
 
@@ -54,5 +54,5 @@ This writes:
 - Hero fallback without a `HERO` collection uses name and size heuristics.
 - c1 pads and knobs are detected as geometry clusters only; pads that exist only as a texture are not found.
 - c3 scale reads the union bbox of the hero set.
-- The c5 top-1 % pixels can include white specular highlights.
+- c5 lava colour (harness 1.1.0) reads only warm glow pixels inside the sphere mask (R ≥ 0.25, R − B ≥ 0.08, luma ≥ 0.20), so neutral white studio speculars on glossy obsidian no longer count against it (v1.0 used the frame's top-1 % pixels, which were mostly those speculars). Lava that exists only outside the sphere is not scored; without a sphere mask a centre crop earns half credit at most.
 - c4 joints are measured between consecutive named objects.

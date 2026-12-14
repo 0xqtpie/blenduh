@@ -7,7 +7,7 @@ Runs with any plain ``python3`` (no bpy / numpy needed). Blender is found via ``
   probe   [--refresh] [--json]               capabilities of this Blender (cached JSON)
   run     script.py [--open in.blend] [--save out.blend] [--verbose] [-- script args...]
   review  scene.blend --out DIR [--clay] [--quality review] [--include-uv] [--include-motion]
-  deliver scene.blend --out DIR [--quality final] [--mp4] [--no-save-blend]
+  deliver scene.blend --out DIR [--quality final] [--mp4] [--samples N] [--no-save-blend]
   accept  OUT_DIR TOKEN --defects "1. ...; 2. ...; 3. ..."
   audit   scene.blend --out DIR [--quality draft]
   api     [--live]                           one-line-per-verb cheat sheet
@@ -333,7 +333,7 @@ B.review(ARGS["out"], clay=ARGS["clay"], quality=ARGS["quality"],
 _DELIVER_SRC = _PAYLOAD + r'''
 import blendy as B
 B.deliver(ARGS["out"], quality=ARGS["quality"], save_blend=ARGS["save_blend"],
-          render_mp4=ARGS["mp4"])
+          render_mp4=ARGS["mp4"], samples=ARGS.get("samples"))
 '''
 
 _AUDIT_SRC = _PAYLOAD + r'''
@@ -425,7 +425,7 @@ def cmd_deliver(args) -> int:
     if os.path.exists(report_path):
         os.unlink(report_path)  # never read a stale verdict
     payload = {"out": out, "quality": args.quality, "mp4": args.mp4,
-               "save_blend": not args.no_save_blend}
+               "save_blend": not args.no_save_blend, "samples": args.samples}
     code, _ = _run_inline(_DELIVER_SRC, blend=args.blend, payload=payload, verbose=args.verbose)
     if code != 0:
         return code
@@ -539,6 +539,16 @@ def cmd_api(args) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _positive_int(text: str) -> int:
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected an integer, got {text!r}") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be >= 1, got {n}")
+    return n
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="blender_cli.py", description=__doc__.split("\n\n")[0],
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -571,6 +581,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--out", required=True)
     s.add_argument("--quality", default="final", choices=("draft", "review", "final"))
     s.add_argument("--mp4", action="store_true")
+    s.add_argument("--samples", type=_positive_int, default=None, metavar="N",
+                   help="override the tier's Cycles samples for final.png and the MP4")
     s.add_argument("--no-save-blend", action="store_true")
     s.add_argument("--verbose", action="store_true")
     s.set_defaults(fn=cmd_deliver)

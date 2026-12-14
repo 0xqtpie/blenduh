@@ -112,7 +112,7 @@ B.check_joint_integrity([(base, link1), (link1, link2), ((rig, "fore"), gripper)
 B.check_ground_contact_and_clipping([link1, link2, link3, cube], static_objs=[base, tray],
                                     allow_pairs=[(base, link1), (link1, link2), (link2, link3)])
 B.render_motion_filmstrip(bpy.context.scene, "out/film.png", num_frames=8, focus_obj=gripper)
-B.render_mp4(bpy.context.scene, "out/anim.mp4", quality="review")   # EEVEE by default
+B.render_mp4(bpy.context.scene, "out/anim.mp4", quality="review")   # engine="AUTO": scene engine; samples=n
 B.review("out/motion", include_motion=True)
 ```
 
@@ -134,4 +134,4 @@ B.review("out/motion", include_motion=True)
 - `check_joint_integrity` with 2-tuples infers the anchor at the child's origin at `frame_start`; 4-tuples take explicit local anchors.
 - Contact checks shrink surfaces by `tolerance`, so resting contact is not a hit. Without `allow_pairs`, every hinged neighbour pair is flagged and the gate gets ignored.
 - **Filmstrip:** `select_mode="EXTREMES"` picks the start, end, speed peak, largest pop and local stops, so pops cannot hide between even samples. Read it for spacing (bunched at extremes, spread mid-move), arcs, contact, 2–4 f overlap and loop closure. The speed sparkline shows eases as smooth hills; a flat plateau is constant speed and a spike is a pop.
-- `render_mp4` sets `media_type='VIDEO'` before `FFMPEG`, writes MPEG4/H.264, checks the `ftyp` box, then restores PNG output.
+- `render_mp4` defaults to `engine="AUTO"`: it renders with the scene's own engine (Cycles or EEVEE), so the MP4 matches `final.png` lighting and exposure. `samples=n` overrides the tier (`B.deliver(..., samples=n)` / `blender_cli.py deliver --samples N` pass it through). It sets `media_type='VIDEO'` before `FFMPEG`, writes MPEG4/H.264, checks the `ftyp` box, then restores PNG output.

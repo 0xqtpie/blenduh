@@ -84,7 +84,7 @@
       "deliverables": {"final.png": {"resolution": [1920, 1080]}, "scene.blend": {"hero_collection": "HERO", "active_camera": true}},
       "exposure_band_hero_p50": [0.03, 0.60],
       "framing_edge_touch_waived": false,
-      "held_out": "sphere scale / lava saturation in top-1% pixels / white clipping / glossy-black obsidian"
+      "held_out": "sphere scale / lava saturation + orange-red hue of the hottest warm-glow pixels inside the sphere (harness 1.1.0; was top-1% frame pixels) / white clipping / glossy-black obsidian"
     }
   ]
 }

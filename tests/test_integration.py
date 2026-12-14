@@ -7,21 +7,30 @@ ONE command runs everything from plain Python 3:
 Plain-python phase (stdlib only) drives ``skills/blender-production/tools/blender_cli.py``:
 ``api``, ``probe``, ``run`` (this very file inside Blender, then a crash / ``sys.exit`` /
 ``--save`` / ``--open`` script), ``audit`` (the integration scene AND a factory baseline with
-no HERO collection), ``review``, ``deliver`` (clean scene -> 0, floating hero -> 2) and
-``accept`` (bad token / placeholder defects rejected, real token accepted).
+no HERO collection), ``review``, ``deliver`` (clean scene -> 0, floating hero -> 2,
+``--samples N`` forwarded and recorded) and ``accept`` (bad token / placeholder defects
+rejected, real token accepted).
 
-Blender phase (this file under ``blender_cli.py run``) exercises all six tools in one scene:
+Blender phase (this file under ``blender_cli.py run``) exercises all eight tools. The first six
+share one scene:
 ``_compat.new_scene`` world / compositor reset, the flat ``import blendy as B`` surface and
 ``api_sheet``, ``uv_inspect.analyze_uvs`` on EVERY ``geometry`` builder, real
 ``materials`` x ``textures`` calibration hand-off, and a ceramic pitcher (``lathe`` + ``pipe``
 handle parented with ``motion.parent_at`` + ``uv_dot_grid`` cobalt dots) on a travertine
 plinth beside a knurled anodized dial and brushed-brass cap, lit by
 ``light_rig("softbox_product")`` + ``backdrop("sweep")`` + ``compositor_post()`` and framed by
-``camera.frame``. It writes the three verification sheets into ``gallery/``:
+``camera.frame``. ``graphics`` (``B.decal_canvas`` + ``B.apply_decal``: silk-screened synth
+faceplate, emissive OLED and a UV dot-grid cup) and ``environment`` (``B.terrain_patch`` +
+``B.tree_line`` / ``B.pine_tree`` + ``B.scatter`` + ``B.mist_volume`` at dusk) each get their own
+scene, reached only through the flat ``import blendy as B`` surface. It writes five
+verification sheets into ``gallery/``:
 
   gallery/verify_review_sheet.png          B.review(...)  4-panel sheet + burned-in token
   gallery/verify_uv_pitcher.png            B.render_uv_diagnostic(pitcher, mode="BOTH")
-  gallery/verify_material_calibration.png  B.render_calibration_sheet() (all 21 presets)
+  gallery/verify_material_calibration.png  B.render_calibration_sheet() (all 21 presets, v2.0
+                                           clear_glass / obsidian_magma / anodized_aluminum)
+  gallery/verify_graphics.png              decal faceplate render + its source canvas
+  gallery/verify_environment.png           dusk tree line + terrain + scatter + mist render
 
 UV stretch fixes this suite locks in (area-weighted p95, before -> after):
   lathe open vase      angle 1.836 -> 1.275, area 1.837 -> 1.247 (radius bands)
@@ -78,6 +87,9 @@ REQUIRED_VERBS = (
     "check_ground_contact_and_clipping", "render_motion_filmstrip", "render_mp4", "audit_geometry",
     "audit_materials", "audit_lighting", "build_pbr_pattern", "add_imperfections",
     "add_edge_wear_mask", "render_calibration_sheet", "api_sheet",
+    # v2.0 tools 7 (graphics) and 8 (environment)
+    "decal_canvas", "DecalCanvas", "apply_decal", "pine_tree", "tree_line", "terrain_patch",
+    "scatter", "mist_volume", "PINE_DETAIL_LEVELS",
 )
 
 # ===========================================================================
@@ -126,6 +138,18 @@ def blender_phase(out):
         check("api_sheet: one line per verb, full signatures",
               any(l.startswith("B.lathe(name, profile_rz, segments=64") for l in lines)
               and "B.hero = hero_objects" in lines, lines[0])
+        check("TOOL_MODULES / MODULE_ORDER include graphics + environment (same order)",
+              B.TOOL_MODULES[-2:] == ("graphics", "environment")
+              and [m for m, _t in _api.MODULE_ORDER[1:]] == list(B.TOOL_MODULES), str(B.TOOL_MODULES))
+        check("B.<v2 verb> is the tool module's own object",
+              B.decal_canvas is B.tools.graphics.decal_canvas and B.DecalCanvas is B.tools.graphics.DecalCanvas
+              and B.apply_decal is B.tools.graphics.apply_decal and B.pine_tree is B.tools.environment.pine_tree
+              and B.mist_volume is B.tools.environment.mist_volume and B.scatter is B.tools.environment.scatter)
+        check("api_sheet has graphics + environment sections with full signatures",
+              any(l.startswith("## graphics") for l in lines) and any(l.startswith("## environment") for l in lines)
+              and any(l.startswith("B.apply_decal(obj, canvas_or_path, plane='XY'") for l in lines)
+              and any(l.startswith("B.mist_volume(name, size=") for l in lines)
+              and any(l.startswith("B.DecalCanvas") for l in lines))
         summary["api_lines"] = len(lines)
 
         # ------------------------------------------------------------------ 1
@@ -343,7 +367,162 @@ def blender_phase(out):
         check("calibration sheet: all 21 presets, user scene untouched",
               len(cal["presets"]) == 21 and os.path.exists(g_cal) and bpy.context.scene.name == "Scene"
               and "BlendyCalib" not in bpy.data.scenes, str(len(cal["presets"])))
-        summary["gallery"] = [g_review, g_uv, g_cal]
+        cg = M._principled_of(B.create_material("X_clear_glass", "clear_glass"))
+        check("v2.0 clear_glass: Transmission Weight 1.0 (no milky haze), thin wall",
+              cg.inputs["Transmission Weight"].default_value == 1.0 and cg.inputs["Thin Wall"].default_value,
+              str(cg.inputs["Transmission Weight"].default_value))
+        om_spec = B.MATERIAL_PRESETS["obsidian_magma"]
+        om = M._principled_of(B.create_material("X_obsidian", "obsidian_magma"))
+        check("v2.0 obsidian_magma: 0.16 m plates, coat 0.9 @ 0.02, base 0.002, emissive cracks",
+              om_spec["scale_m"] == 0.16 and abs(om.inputs["Coat Weight"].default_value - 0.9) < 1e-6
+              and abs(om.inputs["Coat Roughness"].default_value - 0.02) < 1e-6
+              and om_spec["inputs"]["Base Color"] == (0.002, 0.002, 0.003)
+              and om_spec["emission"].get("cracks") is True
+              and (om.inputs["Emission Strength"].is_linked or om.inputs["Emission Color"].is_linked))
+        tiles = cal.get("tiles", {})
+        check("calibration sheet renders clear_glass, obsidian_magma, anodized_aluminum tiles",
+              {"clear_glass", "obsidian_magma", "anodized_aluminum"} <= set(cal["presets"])
+              and all(k in tiles for k in ("clear_glass", "obsidian_magma", "anodized_aluminum")),
+              str({k: tiles.get(k) for k in ("clear_glass", "obsidian_magma", "anodized_aluminum")}))
+        cal_img = B.load_image_rgba_u8(g_cal)
+        check("calibration sheet is a real composite (>= 1000 px wide, not blank)",
+              cal_img.shape[1] >= 1000 and float(cal_img[..., :3].std()) > 10.0, str(cal_img.shape))
+
+        # ------------------------------------------------------------------ 6
+        print("== 6. graphics via flat B: decal faceplate + OLED + UV dot cup")
+        B.new_scene(engine="CYCLES", quality="review")
+        FW, FD, FT = 0.24, 0.09, 0.012
+        plate = B.rounded_box("Faceplate", size=(FW, FD, FT), corner_radius=0.006, edge_bevel=0.0015)
+        B.material(plate, "anodized_aluminum", color="#30343c")
+        cv = B.decal_canvas(1280, 480, bg=None)
+        check("B.decal_canvas -> B.DecalCanvas", isinstance(cv, B.DecalCanvas) and cv.to_u8().shape == (480, 1280, 4))
+        cv.rounded_rect(0.02, 0.05, 0.96, 0.9, radius=0.03, stroke="#e6e8ec", stroke_width=3)
+        for i, (x, lab) in enumerate(((0.12, "CUTOFF"), (0.30, "RES"), (0.48, "DRIVE"))):
+            cv.tick_ring(x, 0.42, 0.15, count=11, tick_len=0.04, width=3, major_every=5,
+                         accent_index=7 if i == 0 else None)
+            cv.text(x, 0.80, lab, scale=4, align="center", valign="middle", color="#f2f3f5")
+        cv.grid(0.62, 0.74, 0.33, 0.09, cols=8, rows=1, color="#e6e8ec", width=2, active_cells=[0, 3, 6])
+        cv.text(0.035, 0.09, "BLENDY SYNTH-1", scale=3, color="#ff6a1a")
+        dmat = B.apply_decal(plate, cv)
+        check("B.apply_decal: packed +Z decal material on slot 0, base kept",
+              plate.data.materials[0] is dmat and dmat["blendy_decal_side"] == "+Z"
+              and bpy.data.images[dmat["blendy_decal_image"]].packed_file is not None
+              and dmat["blendy_decal_base"] in bpy.data.materials)
+        screen = B.rounded_box("Screen", size=(0.072, 0.044, 0.002), corner_radius=0.002, edge_bevel=0.0004)
+        B.place(screen, on=plate, at=(FW * 0.285, FD * 0.08))
+        oled = (B.decal_canvas(720, 440, bg="#04060a")
+                .waveform(0.04, 0.16, 0.92, 0.62, kind="saw", cycles=2.0, grid_color="#152030", width=5)
+                .text(0.05, 0.05, "OSC 1", scale=4, style="pixel", color="#ff9d2e"))
+        omat = B.apply_decal(screen, oled, emissive_strength=3.0)
+        check("B.apply_decal emissive display mode", omat["blendy_decal_mode"] == "display")
+        knobs = []
+        for k, (x, col) in enumerate(((0.12, "#d8dadf"), (0.30, "#d8dadf"), (0.48, "#ff6a1a"))):
+            kn = B.chamfered_cylinder(f"Knob{k}", radius=0.0105, depth=0.012, bevel_width=0.0012, knurl=36)
+            B.place(kn, on=plate, at=(FW * (x - 0.5), FD * (0.5 - 0.42)))
+            B.material(kn, "plastic_matte", color=col)
+            knobs.append(kn)
+        cup = B.lathe("Cup", [(0.0, 0.0), (0.03, 0.0), (0.034, 0.004), (0.036, 0.05), (0.04, 0.09)],
+                      thickness=0.003, cap_bottom=True)
+        cup.location = (0.19, 0.02, 0.0)
+        B.material(cup, "glazed_ceramic", color="#f1ede4")
+        dots = B.decal_canvas(1024, 1024, bg=None).dot_grid(cols=22, rows=22, radius_frac=0.26,
+                                                            color="#193b8a", stagger=True)
+        cmat = B.apply_decal(cup, dots, use_uv=True, roughness=0.12, name="Cup_Dots")
+        check("B.apply_decal(use_uv=True) on a lathe cup", cmat["blendy_decal_mapping"] == "UV")
+        gfx = [plate, screen, cup, *knobs]
+        B.backdrop("sweep", color="#1a1c20", subject=gfx)
+        B.light_rig("softbox_product", subject=gfx)
+        gcam = B.camera("GraphicsCamera", lens_mm=70.0)
+        B.frame(gcam, gfx, azimuth_deg=20.0, elevation_deg=48.0, fill_ratio=0.82)
+        g_render = B.render(os.path.join(out, "graphics", "graphics_render.png"), quality="review",
+                            samples=64, analyze=False)
+        gimg = B.load_image_rgba_u8(g_render["path"]).astype(np.float64) / 255.0
+        glum = gimg[..., :3].mean(axis=2)
+        orange = (gimg[..., 0] > 0.55) & (gimg[..., 1] > 0.25) & (gimg[..., 1] < 0.75) & (gimg[..., 2] < 0.35)
+        check("graphics render: crisp contrast, bright legends, glowing orange OLED",
+              np.percentile(glum, 95) - np.percentile(glum, 5) > 0.25 and (glum > 0.7).sum() > 300
+              and orange.sum() > 150, f"orange {int(orange.sum())} px, white {int((glum > 0.7).sum())} px")
+        flat = cv.to_u8().astype(np.float64)
+        a = flat[..., 3:4] / 255.0
+        canvas_tile = (flat[..., :3] * a + np.array([48, 52, 60]) * (1.0 - a)).astype(np.uint8)
+        canvas_tile = np.concatenate([canvas_tile, np.full(canvas_tile.shape[:2] + (1,), 255, np.uint8)], axis=2)
+        rtile = B.load_image_rgba_u8(g_render["path"])
+        gsheet = B.compose_grid([rtile, canvas_tile], cols=2, tile_size=(rtile.shape[1], rtile.shape[0]),
+                                labels=["CYCLES: APPLY_DECAL FACEPLATE + OLED + UV DOT CUP",
+                                        "DECAL_CANVAS SOURCE (1280x480)"],
+                                token=B.generate_view_token(), header="BLENDY GRAPHICS 5.3.1")
+        g_gfx = B.save_rgba_u8_png(gsheet, os.path.join(GALLERY, "verify_graphics.png"))
+        check("gallery/verify_graphics.png written", os.path.getsize(g_gfx) > 50000, g_gfx)
+
+        # ------------------------------------------------------------------ 7
+        print("== 7. environment via flat B: terrain + tree line + scatter + mist at dusk")
+        B.new_scene(engine="CYCLES", quality="review", seed=3)
+        sc = bpy.context.scene
+        check("B.PINE_DETAIL_LEVELS exposes low / medium / high",
+              {"low", "medium", "high"} <= set(B.PINE_DETAIL_LEVELS), str(sorted(B.PINE_DETAIL_LEVELS)))
+        terrain = B.terrain_patch("Terrain", size=(70.0, 70.0), relief=2.5, flat_radius=9.0, subdivisions=96, seed=4)
+        pav = B.rounded_box("Pavilion", size=(12.0, 9.0, 3.2), corner_radius=0.05, edge_bevel=0.02)
+        B.material(pav, "concrete")
+        hero_pine = B.pine_tree("HeroPine", height=8.5, seed=11)
+        hero_pine.location = (-9.5, 4.0, 0.0)
+        wood = B.tree_line("Pines", count=14, arc_radius=24.0, arc_span_deg=130.0, height_range=(6.0, 11.5),
+                           depth_jitter=6.0, seed=42, ground=terrain)
+        check("B.pine_tree + B.tree_line: grounded pines with bark + needle materials",
+              len(wood) == 14 and hero_pine.type == "MESH" and len(hero_pine.data.materials) >= 2
+              and all(o.location.z > -0.1 for o in wood))
+        import bmesh
+        rocks = []
+        for i in range(3):  # low-poly jittered icosphere boulders, origin at the base (SET, not HERO)
+            rm = bpy.data.meshes.new(f"Boulder{i}")
+            bm = bmesh.new()
+            bmesh.ops.create_icosphere(bm, subdivisions=2, radius=0.25)
+            rng = np.random.default_rng(10 + i)
+            sx, sz = 1.0 + 0.4 * i, 0.7
+            for v in bm.verts:
+                v.co *= rng.uniform(0.85, 1.15)
+                v.co.x *= sx
+                v.co.z = max(v.co.z * sz + 0.25 * sz * 0.7, 0.0)
+            bm.to_mesh(rm)
+            bm.free()
+            ob = bpy.data.objects.new(f"Boulder{i}", rm)
+            B.link_to_collection(ob, "SET")
+            rocks.append(ob)
+        B.material(rocks, "weathered_stone", color="#7a746a")
+        sc_obj = B.scatter("Boulders", terrain, rocks, density=0.25, min_distance=2.2, max_slope_deg=25.0,
+                           avoid=pav, avoid_radius=2.5, scale_range=(0.6, 1.6), align_to_normal=0.6, seed=7)
+        check("B.scatter: Geometry Nodes scatter object on the terrain", sc_obj is not None
+              and any(m.type == "NODES" for m in sc_obj.modifiers))
+        lo, hi = B.evaluated_world_bounds(pav)
+        mist = B.mist_volume("GroundMist", size=(64.0, 64.0, 3.0), density=0.045, height_falloff=1.1,
+                             noise_scale=5.0, exclude_box=((lo.x, hi.x), (lo.y, hi.y), (lo.z, hi.z)))
+        check("B.mist_volume: bounded volume tagged blendy_volume", bool(mist.get("blendy_volume")))
+        B.light_rig("golden_hour", subject=pav, sun_rotation_deg=12.0, sun_elevation_deg=2.5)
+        ecam = B.camera("EnvCamera", lens_mm=26.0)
+        ecam.location = (3.0, -19.0, 1.9)
+        from mathutils import Vector
+        ecam.rotation_euler = (Vector((-1.0, 20.0, 5.6)) - ecam.location).to_track_quat("-Z", "Y").to_euler()
+        e_render = B.render(os.path.join(out, "environment", "environment_render.png"), quality="review",
+                            samples=96, analyze=False)
+        eimg = B.load_image_rgba_u8(e_render["path"])[..., :3].astype(np.float64) / 255.0
+        elum = eimg.mean(axis=2)
+        Hh = elum.shape[0]
+        best = (0, 0.0)
+        for y in range(int(Hh * 0.28), int(Hh * 0.58), 4):
+            row = elum[y]
+            dark = row < 0.6 * np.percentile(row, 95)
+            trans = int(np.sum(np.abs(np.diff(dark.astype(int)))))
+            if trans > best[0]:
+                best = (trans, float(dark.mean()))
+        check("environment render: bright dusk sky, ragged tree line with sky gaps",
+              np.isfinite(eimg).all() and elum[: int(Hh * 0.12)].mean() > 0.3 and best[0] >= 12
+              and 0.10 < best[1] < 0.90, f"sky {elum[: int(Hh * 0.12)].mean():.3f} transitions {best[0]} "
+              f"dark {best[1]:.2f}")
+        etile = B.load_image_rgba_u8(e_render["path"])
+        esheet = B.compose_grid([etile], cols=1, labels=["DUSK: TREE_LINE + PINE_TREE + TERRAIN + SCATTER + MIST"],
+                                token=B.generate_view_token(), header="BLENDY ENVIRONMENT 5.3.1")
+        g_env = B.save_rgba_u8_png(esheet, os.path.join(GALLERY, "verify_environment.png"))
+        check("gallery/verify_environment.png written", os.path.getsize(g_env) > 50000, g_env)
+        summary["gallery"] = [g_review, g_uv, g_cal, g_gfx, g_env]
 
         print("== warnings")
         bad = [f"{w.category.__name__}: {w.message}" for w in caught]
@@ -379,7 +558,7 @@ def cli_phase(out):
 
     print("== A. api (plain python3, no Blender)")
     rc, txt, dt = cli("api")
-    missing = [v for v in REQUIRED_VERBS if f"B.{v}(" not in txt and f"B.{v} =" not in txt]
+    missing = [v for v in REQUIRED_VERBS if not re.search(rf"(^|[ ,])B\.{v}(\(|  #| =|:|$)", txt, re.M)]
     check("api: rc 0, every required verb has a line", rc == 0 and not missing, f"{missing} {dt:.2f}s")
     check("api: no Blender spawned (fast)", dt < 5.0, f"{dt:.2f}s")
 
@@ -492,6 +671,15 @@ def cli_phase(out):
     check("deliver: exit code matches verdict (0 iff ok)", rc == (0 if dr["ok"] else 2)
           and os.path.exists(dr["final_path"]) and "BLENDY DELIVER" in txt, f"rc={rc} ok={dr['ok']}")
     print("    deliver verdict:", dr["ok"], [f["code"] for f in dr["verdict"]["fails"]])
+    sdir = os.path.join(out, "deliver_samples")
+    rc, txt, _ = cli("deliver", blend, "--out", sdir, "--quality", "draft", "--samples", "8", "--no-save-blend")
+    with open(os.path.join(sdir, "deliver_report.json")) as fh:
+        ds = json.load(fh)
+    check("deliver --samples 8: forwarded to B.deliver(samples=8), recorded in the report",
+          rc == (0 if ds["ok"] else 2) and ds["render"]["samples"] == 8 and ds["requested"]["samples"] == 8
+          and not os.path.exists(os.path.join(sdir, "scene.blend")), f"rc={rc} render={ds['render']}")
+    rc, txt, _ = cli("deliver", blend, "--out", sdir, "--samples", "0")
+    check("deliver --samples 0 rejected by argparse (rc 2, no Blender)", rc == 2 and "must be >= 1" in txt, txt[-200:])
     flo = script("floating.py", "import blendy as B\nB.new_scene(quality='draft')\n"
                                 "b = B.rounded_box('Floater', size=(0.2, 0.2, 0.2))\nb.location.z = 0.3\n"
                                 "B.material(b, 'plastic_matte')\nB.light_rig('softbox_product')\n")
