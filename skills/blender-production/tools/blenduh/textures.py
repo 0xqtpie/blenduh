@@ -1036,58 +1036,83 @@ def _b_frosted_glass(g, bsdf, P):
 
 
 _HAIRLINE_STRENGTH = 0.25  # obsidian_magma secondary hairline heat vs. the primary fissures
+# v3.0 obsidian_magma: 75-85% of the surface is unbroken jet-black glass. The v2.0 network
+# (cs 0.16 m, 0.08 smoothstep glow tail, strong fine-warp jaggies) read as pale webby veins.
+# AgX (5.3.1, measured): emission with linear R above ~1.8 rolls toward pale salmon / white
+# whatever its G:R ratio, while R 1.0-1.6 stays saturated orange-red. The ramp's absolute level
+# is therefore calibrated so the hottest core at the default strength 3.5 peaks at R ~= 1.6.
+_MAGMA_RAMP = ((0.0, (0.10, 0.003, 0.0)),     # dark crimson (cooling crust edge)
+               (0.45, (0.28, 0.018, 0.001)),  # deep crimson-red
+               (1.0, (0.46, 0.085, 0.004)))   # molten orange (G = 0.185 R)
+_MAGMA_DEFAULT_STRENGTH = 3.5
+_MAGMA_VALLEY = (1.0, 0.6, 1.5)  # fracture valley width (x glow width), bump strength, filter px
 
 
 def _b_obsidian_magma(g, bsdf, P):
     cs = float(P["crack_scale_m"])
     width = float(P["crack_width"])
     rlo, rhi = (P["obsidian_roughness"] if isinstance(P["obsidian_roughness"], (tuple, list))
-                else (float(P["obsidian_roughness"]), float(P["obsidian_roughness"]) + 0.06))
+                else (float(P["obsidian_roughness"]), float(P["obsidian_roughness"]) + 0.05))
     v = _coords(g, P)
-    # Domain warp: two fBm layers (coarse bends + fine jaggies, detail 6 / roughness 0.65)
-    # blended by a VECTOR Mix, so Voronoi cells lose their soccer-ball polygons and the
-    # fissures run jagged, irregular and branching.
+    # Domain warp: two fBm layers (coarse tectonic bends + a little fine jaggedness, detail 6 /
+    # roughness 0.65) blended by a VECTOR Mix, so Voronoi cells lose their soccer-ball polygons.
+    # v3.0: the fine layer is only 20% of the warp (v2.0 35% wiggled fissures into webs).
     warp_a = _sock(g.noise(v, cs * 1.1, detail=6.0, rough=0.65).outputs, "Color")
     warp_b = _sock(g.noise(g.v("ADD", v, (3.7, 1.3, 5.9)), cs * 0.3, detail=6.0, rough=0.65).outputs,
                    "Color")
-    warp = g.mixv(0.35, warp_a, warp_b)
-    vw = g.v("ADD", v, g.v("SCALE", g.v("SUBTRACT", warp, (0.5, 0.5, 0.5)), scale=cs * 1.6))
-    # Primary coarse fissures, width varying along their length.
+    warp = g.mixv(0.2, warp_a, warp_b)
+    vw = g.v("ADD", v, g.v("SCALE", g.v("SUBTRACT", warp, (0.5, 0.5, 0.5)), scale=cs * 1.3))
+    # Primary tectonic fissures: crisp molten core + a TIGHT glow shoulder (no wide pale tail),
+    # width varying 0.6x-1.4x along their length.
     big = g.voronoi(vw, cs, "DISTANCE_TO_EDGE")
     d = _sock(big.outputs, "Distance")
-    w_var = g.mr(g.fac(g.noise(v, cs * 0.6, detail=3.0, rough=0.5)), 0.3, 0.7, 0.35 * width, 1.25 * width)
+    w_var = g.mr(g.fac(g.noise(v, cs * 0.6, detail=3.0, rough=0.5)), 0.3, 0.7, 0.6 * width, 1.4 * width)
     crack = g.mr(d, 0.0, w_var, 1.0, 0.0, interp="SMOOTHSTEP")
-    core = g.mr(d, 0.0, g.m("MULTIPLY", w_var, 0.3), 1.0, 0.0, interp="SMOOTHSTEP")
+    core = g.mr(d, 0.0, g.m("MULTIPLY", w_var, 0.4), 1.0, 0.0, interp="SMOOTHSTEP")
     # Secondary hairlines: a coarser (cs / 2.2), differently warped lattice, only in sparse
-    # isolated patches and at HAIRLINE_STRENGTH (25%) of the primary heat: thin dim veins that
-    # never compete with the bold macro fissures (v1.1's 45% / cs / 2.7 read as busy marbling).
+    # isolated patches and at HAIRLINE_STRENGTH (25%) of the primary heat.
     vw2 = g.v("ADD", vw, g.v("SCALE", g.v("SUBTRACT", warp_b, (0.5, 0.5, 0.5)), scale=cs * 0.5))
     small = g.voronoi(vw2, cs / 2.2, "DISTANCE_TO_EDGE")
-    patches = g.mr(g.fac(g.noise(v, cs * 1.2, detail=2.0, rough=0.5)), 0.56, 0.70)
-    hair = g.m("MULTIPLY", g.mr(_sock(small.outputs, "Distance"), 0.0, width * 0.22, 1.0, 0.0,
+    patches = g.mr(g.fac(g.noise(v, cs * 1.2, detail=2.0, rough=0.5)), 0.60, 0.72)
+    hair = g.m("MULTIPLY", g.mr(_sock(small.outputs, "Distance"), 0.0, width * 0.2, 1.0, 0.0,
                                 interp="SMOOTHSTEP"), g.m("MULTIPLY", patches, _HAIRLINE_STRENGTH))
-    heat_var = g.mr(g.fac(g.noise(v, cs * 1.5, detail=3.0, rough=0.5)), 0.3, 0.7, 0.4, 1.0)
-    heat = g.m("MULTIPLY", g.wsum((crack, 0.5), (core, 0.5), (hair, 1.0)), heat_var, clamp=True)
-    # Deep crimson -> molten orange -> fiery amber-orange; the hottest stop keeps G <= 0.42 R
-    # so AgX never rolls the widest cores off to white.
-    glow = g.ramp(heat, [(0.0, (0.85, 0.02, 0.0)), (0.55, (1.0, 0.22, 0.01)),
-                         (1.0, (1.0, 0.42, 0.03))])
+    heat_var = g.mr(g.fac(g.noise(v, cs * 1.5, detail=3.0, rough=0.5)), 0.3, 0.7, 0.55, 1.0)
+    # Heat: the glow shoulder is squared (falls off fast) so only the cores carry real energy.
+    shoulder = g.m("MULTIPLY", crack, crack)
+    heat = g.m("MULTIPLY", g.wsum((shoulder, 0.45), (core, 0.55), (hair, 1.0)), heat_var, clamp=True)
+    # Dark crimson -> deep red -> molten orange, scaled (``_MAGMA_RAMP``) so AgX keeps the
+    # hottest cores orange-red at the default strength (never pale yellow-white).
+    glow = g.ramp(heat, list(_MAGMA_RAMP))
     plate_r = g.mr(g.fac(g.noise(v, cs * 0.5, detail=3.0, rough=0.5)), 0.3, 0.7, rlo, rhi)
     crack_any = g.m("MAXIMUM", crack, hair)
-    # Only the crusted crack cores go rough; the soft glow tail must not haze the glass plates.
-    rough = g.mixf(g.mr(crack_any, 0.3, 0.9), plate_r, 0.75)
+    # Only the crusted crack cores go rough; the glow shoulder must not haze the glass plates.
+    rough = g.mixf(g.mr(crack_any, 0.35, 0.9), plate_r, 0.75)
     col = g.mixc(crack_any, P["base_color"], (0.03, 0.02, 0.017))
-    # Faint conchoidal (shell-fracture) ripples: plates stay ultra-clean glass, never marbled.
-    conch = g.fac(g.noise(v, cs * 0.3, detail=2.0, rough=0.4, distortion=0.6))
-    n_micro = g.bump(conch, 0.04, 0.002)
-    height = g.m("SUBTRACT", 0.0, crack_any)
-    normal = g.bump(height, 0.6, 0.004, normal=n_micro)
+    # Micro-conchoidal ripples: concentric shell-fracture rings around Voronoi impact points
+    # (sin of the F1 distance), plus faint fBm, as a very low bump: plates stay clean glass.
+    conch_v = g.voronoi(vw, cs * 0.45, "F1")
+    rings = g.m("SINE", g.m("MULTIPLY", _sock(conch_v.outputs, "Distance"), 2.0 * math.pi * 3.0))
+    conch = g.wsum((rings, 0.5), (g.fac(g.noise(v, cs * 0.3, detail=2.0, rough=0.4, distortion=0.6)), 0.5))
+    n_micro = g.bump(conch, 0.035, 0.002)
+    # Concave fracture: a valley over the glow width (``_MAGMA_VALLEY``) with a steep core, so
+    # fissures read physically recessed (cut INTO the glass). Its walls stay inside the matte
+    # crust zone and the bump is filtered, so grazing rims don't speckle the glass plates.
+    vm, vs, vf = _MAGMA_VALLEY
+    valley = g.mr(d, 0.0, g.m("MULTIPLY", w_var, vm), 1.0, 0.0, interp="SMOOTHSTEP")
+    height = g.m("SUBTRACT", 0.0, g.wsum((valley, 0.6), (core, 0.4), (hair, 0.5)))
+    normal = g.bump(height, vs, 0.004 * cs / 0.16, normal=n_micro, filter_width=vf)
     strength = g.m("MULTIPLY", heat, float(P["emission_strength"]))
     coat = float(P["coat_weight"])
     g.set(bsdf, "Base Color", col)
     g.set(bsdf, "Roughness", rough)
     g.set(bsdf, "IOR", 1.52)
-    g.set(bsdf, "Coat Weight", coat)
+    # Glass skin only on the plates: open molten fissures have no glossy coat and a matte,
+    # non-specular crust whose specular fades out BEFORE its roughness rises, so grazing studio
+    # rims never paint pale cyan / white webs over the glowing cracks (v2.0 tiles did).
+    g.set(bsdf, "Coat Weight", coat)  # calibrated plate value (viewport / audits) ...
+    g.set(bsdf, "Coat Weight", g.mixf(crack_any, coat, 0.0))  # ... driven to 0 in the cracks
+    g.set(bsdf, "Specular IOR Level", 0.5)
+    g.set(bsdf, "Specular IOR Level", g.mixf(g.mr(crack_any, 0.05, 0.35), 0.5, 0.0))
     g.set(bsdf, "Coat Roughness", 0.02)
     g.set(bsdf, "Coat IOR", 1.52)
     g.set(bsdf, "Emission Color", glow)
@@ -1095,7 +1120,7 @@ def _b_obsidian_magma(g, bsdf, P):
     g.set(bsdf, "Normal", normal)
     return {"vector": v, "base_color": col, "roughness": rough, "height": height, "normal": normal,
             "emission": glow, "emission_strength": strength,
-            "masks": {"crack": crack_any, "heat": heat, "hairline": hair}}
+            "masks": {"crack": crack_any, "heat": heat, "hairline": hair, "core": core}}
 
 
 def _b_uv_dot_grid(g, bsdf, P):
@@ -1178,10 +1203,11 @@ _PATTERNS = {
     "frosted_glass": (_b_frosted_glass, {
         "roughness": 0.32, "ior": 1.5, "thin_wall": False, "tint": (0.92, 0.95, 0.95),
         "scale_m": 0.0004}),
-    # v2.0: bold macro tectonic plates (0.16 m) split by wider primary fissures (0.08).
+    # v3.0: sparse bold tectonic plates (0.18 m) split by crisp primary fissures (0.05) on
+    # deep #050507 obsidian (roughness 0.04-0.09); 75-85% of the surface stays jet-black glass.
     "obsidian_magma": (_b_obsidian_magma, {
-        "crack_scale_m": 0.16, "crack_width": 0.08, "emission_strength": 2.8,
-        "obsidian_roughness": (0.025, 0.06), "base_color": (0.002, 0.002, 0.003),
+        "crack_scale_m": 0.18, "crack_width": 0.05, "emission_strength": _MAGMA_DEFAULT_STRENGTH,
+        "obsidian_roughness": (0.04, 0.09), "base_color": (0.0015, 0.0015, 0.0021),
         "coat_weight": 0.9}),
     "uv_dot_grid": (_b_uv_dot_grid, {
         "coords": "UV", "base_color": (0.80, 0.79, 0.76), "dot_color": "#1d3f9b",
@@ -1190,6 +1216,26 @@ _PATTERNS = {
 }
 
 assert tuple(_PATTERNS) == PATTERN_NAMES
+
+
+# Per-pattern parameter aliases (alias -> canonical name), resolved by build_pbr_pattern.
+_PARAM_ALIASES = {"obsidian_magma": {"strength": "emission_strength"}}
+
+
+def _resolve_aliases(key, params) -> dict:
+    """Map aliases (``strength=`` -> ``emission_strength=``); conflicting values raise."""
+    params = dict(params)
+    for alias, canon in _PARAM_ALIASES.get(key, {}).items():
+        if alias not in params:
+            continue
+        val = params.pop(alias)
+        if canon in params and params[canon] is not None and val is not None \
+                and float(params[canon]) != float(val):
+            raise ValueError(f"build_pbr_pattern({key!r}): {alias}={val!r} conflicts with "
+                             f"{canon}={params[canon]!r} (they are aliases)")
+        if val is not None:
+            params[canon] = val
+    return params
 
 
 def _pattern_key(pattern) -> str:
@@ -1240,6 +1286,7 @@ def build_pbr_pattern(mat, pattern, **params) -> dict:
 
     Patterns: brushed_metal, anodized_grain, ceramic_glaze, weathered_stone, concrete,
     wood_grain, woven_fabric, wet_surface, frosted_glass, obsidian_magma, uv_dot_grid.
+    ``obsidian_magma`` also accepts ``strength=`` as an alias of ``emission_strength=``.
 
     Returns ``{"pattern", "material", "bsdf", "vector", "base_color", "roughness", "height",
     "normal", "masks", "params", ...}``. The socket entries can feed bakes and audits. Layer
@@ -1247,6 +1294,7 @@ def build_pbr_pattern(mat, pattern, **params) -> dict:
     """
     key = _pattern_key(pattern)
     builder, defaults = _PATTERNS[key]
+    params = _resolve_aliases(key, params)
     allowed = {**_COMMON, **defaults}
     unknown = sorted(set(params) - set(allowed))
     if unknown:
@@ -1264,3 +1312,12 @@ def build_pbr_pattern(mat, pattern, **params) -> dict:
         mat.diffuse_color = parse_color(preview)
     res.update(pattern=key, material=mat, bsdf=bsdf, params=P)
     return res
+
+
+def obsidian_magma(mat, strength=None, **params) -> dict:
+    """``build_pbr_pattern(mat, "obsidian_magma", ...)`` with ``strength=`` (alias of
+    ``emission_strength=``, default 3.5): jet-black #050507 volcanic glass split by sparse,
+    domain-warped crimson -> molten-orange tectonic fissures."""
+    if strength is not None:
+        params["strength"] = strength
+    return build_pbr_pattern(mat, "obsidian_magma", **params)

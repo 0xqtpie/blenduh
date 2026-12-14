@@ -269,12 +269,12 @@ with warnings.catch_warnings(record=True) as caught:
           and abs(b.inputs["IOR"].default_value - 1.5) < 1e-6)
     b = bsdf_of("obsidian_magma")
     vor_modes = {n.feature for n in built["obsidian_magma"][0].node_tree.nodes if n.bl_idname == "ShaderNodeTexVoronoi"}
-    check("obsidian_magma: DISTANCE_TO_EDGE fissures drive emission",
-          vor_modes == {"DISTANCE_TO_EDGE"} and b.inputs["Emission Color"].is_linked
+    check("obsidian_magma: DISTANCE_TO_EDGE fissures drive emission (+ F1 conchoidal ripples)",
+          vor_modes == {"DISTANCE_TO_EDGE", "F1"} and b.inputs["Emission Color"].is_linked
           and b.inputs["Emission Strength"].is_linked)
     # v1.1: domain-warped, jagged, branching fissures (v1 raw Voronoi read as soccer-ball cells).
     mag_tree = built["obsidian_magma"][0].node_tree
-    vors = [n for n in mag_tree.nodes if n.bl_idname == "ShaderNodeTexVoronoi"]
+    vors = [n for n in mag_tree.nodes if n.bl_idname == "ShaderNodeTexVoronoi" and n.feature == "DISTANCE_TO_EDGE"]
     vmix = [n for n in mag_tree.nodes if n.bl_idname == "ShaderNodeMix" and n.data_type == "VECTOR"]
     warp_noise = [n for n in mag_tree.nodes if n.bl_idname == "ShaderNodeTexNoise"
                   and abs(n.inputs["Detail"].default_value - 6.0) < 1e-6
@@ -289,18 +289,54 @@ with warnings.catch_warnings(record=True) as caught:
           and len({round(v.inputs["Scale"].default_value, 4) for v in vors}) == 2)
     ramp = next(n for n in mag_tree.nodes if n.bl_idname == "ShaderNodeValToRGB")
     els = [tuple(round(c, 3) for c in e.color[:3]) for e in ramp.color_ramp.elements]
-    check("obsidian_magma: crimson -> molten orange -> fiery amber-orange ramp (G <= 0.42 R at the top)",
-          els == [(0.85, 0.02, 0.0), (1.0, 0.22, 0.01), (1.0, 0.42, 0.03)], str(els))
-    check("v2.0 obsidian_magma: jet-black (0.002, 0.002, 0.003) glass, coat 0.9 @ 0.02, emission 2.8",
-          T.pattern_params("obsidian_magma")["emission_strength"] == 2.8
-          and T.pattern_params("obsidian_magma")["base_color"] == (0.002, 0.002, 0.003)
+    check("v3.0 obsidian_magma: dark crimson -> deep red -> molten orange ramp, AgX-safe peak "
+          "(top stop R <= 0.5, G <= 0.2 R, no pale stop)",
+          els == [tuple(round(c, 3) for c in col) for _p, col in T._MAGMA_RAMP] and els[-1][0] <= 0.5
+          and els[-1][1] <= 0.2 * els[-1][0] and all(c[2] <= 0.02 * max(c[0], 1e-6) + 1e-3 for c in els)
+          and els[0][0] < els[1][0] < els[2][0], str(els))
+    mp_ = T.pattern_params("obsidian_magma")
+    check("v3.0 obsidian_magma: #050507 glass (0.0015, 0.0015, 0.0021), coat 0.9 @ 0.02, emission 3.5",
+          mp_["emission_strength"] == 3.5 and mp_["base_color"] == (0.0015, 0.0015, 0.0021)
           and abs(b.inputs["IOR"].default_value - 1.52) < 1e-6 and abs(b.inputs["Coat Weight"].default_value - 0.9) < 1e-6
           and abs(b.inputs["Coat Roughness"].default_value - 0.02) < 1e-6)
-    mp_ = T.pattern_params("obsidian_magma")
-    check("v2.0 obsidian_magma: bold macro fracture network (0.14-0.18 m plates, wider 0.08 fissures, "
-          "plates roughness 0.025-0.06)",
-          0.14 <= mp_["crack_scale_m"] <= 0.18 and mp_["crack_width"] >= 0.08
-          and tuple(mp_["obsidian_roughness"]) == (0.025, 0.06), str(mp_))
+    check("v3.0 obsidian_magma: sparse bold tectonic network (0.18 m plates, crisp 0.05 fissures, "
+          "plates roughness 0.04-0.09)",
+          mp_["crack_scale_m"] == 0.18 and mp_["crack_width"] == 0.05
+          and tuple(mp_["obsidian_roughness"]) == (0.04, 0.09), str(mp_))
+    cw_src = b.inputs["Coat Weight"].links[0].from_node if b.inputs["Coat Weight"].is_linked else None
+    sp_src = b.inputs["Specular IOR Level"].links[0].from_node if b.inputs["Specular IOR Level"].is_linked else None
+    check("v3.0 obsidian_magma: glass coat + full specular on plates only (cracks: coat 0, dull crust)",
+          cw_src is not None and cw_src.bl_idname == "ShaderNodeMix"
+          and abs(C.mix_socket(cw_src, "A").default_value - 0.9) < 1e-6 and C.mix_socket(cw_src, "B").default_value == 0.0
+          and sp_src is not None and C.mix_socket(sp_src, "B").default_value < 0.1)
+    vbump = [n for n in mag_tree.nodes if n.bl_idname == "ShaderNodeBump" and n.inputs["Strength"].default_value >= 0.5]
+    check("v3.0 obsidian_magma: concave fracture valley bump (negative height, strength >= 0.5, filtered)",
+          len(vbump) == 1 and vbump[0].inputs["Height"].is_linked
+          and vbump[0].inputs["Height"].links[0].from_node.operation == "SUBTRACT"
+          and vbump[0].inputs["Filter Width"].default_value >= 1.0)
+    # strength= alias (v2.0 silently needed emission_strength=).
+    def magma_gain(mat):
+        es_ = B.get_bsdf(mat).inputs["Emission Strength"].links[0].from_node
+        return es_.inputs[1].default_value if es_.bl_idname == "ShaderNodeMath" else None
+    m_al = bpy.data.materials.new("T_magma_alias")
+    T.build_pbr_pattern(m_al, "obsidian_magma", strength=5.0)
+    g_build = magma_gain(m_al)
+    T.obsidian_magma(m_al, strength=4.25)
+    g_fn = magma_gain(m_al)
+    T.obsidian_magma(m_al, emission_strength=2.0)
+    g_canon = magma_gain(m_al)
+    T.obsidian_magma(m_al)
+    g_def = magma_gain(m_al)
+    check("v3.0 obsidian_magma: strength= aliases emission_strength= (build_pbr_pattern + textures.obsidian_magma)",
+          abs(g_build - 5.0) < 1e-6 and abs(g_fn - 4.25) < 1e-6 and abs(g_canon - 2.0) < 1e-6
+          and abs(g_def - 3.5) < 1e-6, f"{g_build} {g_fn} {g_canon} {g_def}")
+    check("obsidian_magma: conflicting strength / emission_strength -> ValueError",
+          raises(ValueError, T.build_pbr_pattern, m_al, "obsidian_magma", strength=2.0, emission_strength=3.0)
+          is not None)
+    check("strength= stays unknown for other patterns (TypeError)",
+          raises(TypeError, T.build_pbr_pattern, m_al, "concrete", strength=2.0) is not None)
+    check("textures.obsidian_magma is a module helper, not a new B.* verb",
+          "obsidian_magma" not in T.__all__ and not hasattr(B, "obsidian_magma"))
     vscales = sorted(v.inputs["Scale"].default_value for v in vors)
     # Fresh build: the masks in built[] point into a tree the idempotency rebuild has freed.
     hair_sock = T.build_pbr_pattern(bpy.data.materials.new("T_magma_struct"), "obsidian_magma")["masks"]["hairline"]
@@ -509,6 +545,9 @@ with warnings.catch_warnings(record=True) as caught:
             check("obsidian_magma: AgX keeps lava orange-red (not clipped white)",
                   rgb[0] > 1.4 * rgb[1] and rgb[1] >= rgb[2] and rgb[1] / max(rgb[0], 1) < 0.75 and rgb[0] > 120,
                   f"hot sRGB {rgb.round(1).tolist()}")
+            check("v3.0 obsidian_magma: hottest cores molten orange-red, never pale yellow-white "
+                  "(G/R < 0.62, B < 0.45 R)",
+                  rgb[1] / max(rgb[0], 1) < 0.62 and rgb[2] < 0.45 * rgb[0], f"hot sRGB {rgb.round(1).tolist()}")
             plates = inside & (hot <= 0.05)
             dark = np.median(png[..., :3][plates], axis=0)
             check("obsidian_magma: plates stay black glass", dark.mean() < 70, f"plate sRGB {dark.round(1).tolist()}")
@@ -528,9 +567,8 @@ with warnings.catch_warnings(record=True) as caught:
                   float(vals.min()) <= 0.06 and float(vals.max()) >= 0.82,
                   f"min {vals.min():.3f} max {vals.max():.3f}")
         if name == "obsidian_magma":
-            check("v2.0 obsidian_magma: ultra-clean glossy plates (roughness 0.025-0.06)",
-                  0.024 <= float(np.percentile(vals, 5)) and float(np.percentile(vals, 40)) <= 0.062,
-                  f"p5 {np.percentile(vals, 5):.3f} p40 {np.percentile(vals, 40):.3f}")
+            check("v3.0 obsidian_magma: glossy glass floor (roughness p5 0.04-0.07)",
+                  0.039 <= float(np.percentile(vals, 5)) <= 0.07, f"p5 {np.percentile(vals, 5):.3f}")
         if name == "anodized_grain":
             check("anodized_grain: smooth satin band (roughness p1..p99 inside 0.24-0.33)",
                   lo >= 0.239 and hi <= 0.331 and hi - lo < 0.09, f"p1 {lo:.3f} p99 {hi:.3f}")
@@ -561,9 +599,9 @@ with warnings.catch_warnings(record=True) as caught:
           f"side mean {side_vals.mean():.4f} ({side_vals.size} px)")
     cube.hide_render = False
 
-    print("== 8b. v2.0: bold obsidian_magma fissures, clean metallic wear / smudge")
-    # Default (real-world) obsidian_magma on a 1.5 m plane: big plates, bold primary fissures,
-    # sparse dim hairlines (v1.1 read as dense busy marbling).
+    print("== 8b. v3.0: sparse bold obsidian_magma fissures, clean metallic wear / smudge")
+    # Default (real-world) obsidian_magma on a 1.5 m plane: big unbroken jet-black plates,
+    # sparse bold primary fissures, dim hairlines (v2.0 read as pale webby veins).
     plane.rotation_euler = (0.0, 0.0, 0.0)
     plane.scale = (5.0, 5.0, 1.0)
     plane.hide_render = False
@@ -574,14 +612,20 @@ with warnings.catch_warnings(record=True) as caught:
     crack_v = probe(m_mag, mres["masks"]["crack"], "magma_crack", res=160)
     hair_v = probe(m_mag, mres["masks"]["hairline"], "magma_hair", res=160)
     heat_v = probe(m_mag, mres["masks"]["heat"], "magma_heat", res=160)
+    rough_v = probe(m_mag, mres["roughness"], "magma_rough", res=160)
+    plate_rough = rough_v[heat_v < 0.02]
+    check("v3.0 obsidian_magma: unbroken plates are glossy glass (roughness p1..p99 inside 0.04-0.09)",
+          0.039 <= float(np.percentile(plate_rough, 1)) and float(np.percentile(plate_rough, 99)) <= 0.092,
+          f"p1 {np.percentile(plate_rough, 1):.3f} p99 {np.percentile(plate_rough, 99):.3f}")
     prim = float((crack_v > 0.5).mean())
     plates = float((heat_v < 0.02).mean())
     hair_cov = float((hair_v > 0.05).mean())
-    print(f"     magma v2: primary fissures {prim * 100:.1f}%  plates {plates * 100:.1f}%  "
+    print(f"     magma v3: primary fissures {prim * 100:.1f}%  plates {plates * 100:.1f}%  "
           f"hairline cover {hair_cov * 100:.1f}%  hairline max {hair_v.max():.3f}")
-    check("v2.0 obsidian_magma: dramatic black plates dominate (>= 55% of the surface)", plates >= 0.55,
+    check("v3.0 obsidian_magma: 75-85% of the surface is unbroken jet-black glass", 0.75 <= plates <= 0.85,
           f"{plates:.3f}")
-    check("v2.0 obsidian_magma: bold primary fissures (5-30% coverage)", 0.05 <= prim <= 0.30, f"{prim:.3f}")
+    check("v3.0 obsidian_magma: bold but sparse primary fissures (5-20% coverage)", 0.05 <= prim <= 0.20,
+          f"{prim:.3f}")
     check("v2.0 obsidian_magma: hairlines dim (<= 25%) and sparse (< 6% coverage)",
           float(hair_v.max()) <= 0.25 + 1e-3 and hair_cov < 0.06, f"max {hair_v.max():.3f} cover {hair_cov:.3f}")
     plane.scale = (1.0, 1.0, 1.0)
