@@ -637,6 +637,38 @@ with warnings.catch_warnings(record=True) as caught:
     check("deliver() signature: include_uv=False default",
           inspect.signature(B.deliver).parameters["include_uv"].default is False)
 
+    print("== 15. v2.0: deliver(samples=, resolution=) recorded; MP4 inherits engine + samples")
+    dsig = inspect.signature(B.deliver).parameters
+    check("deliver() signature: samples=None, resolution=None",
+          dsig["samples"].default is None and dsig["resolution"].default is None)
+    f_range = (sc.frame_start, sc.frame_end)
+    sc.frame_start, sc.frame_end = 1, 3
+    sdir = os.path.join(OUT, "v2_deliver_samples")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        d3 = B.deliver(sdir, targets=heroes3, quality="draft", save_blend=False, samples=32,
+                       resolution=(320, 180), render_mp4=True)
+    sc.frame_start, sc.frame_end = f_range
+    with open(os.path.join(sdir, "deliver_report.json"), encoding="utf-8") as fh:
+        dr3 = json.load(fh)
+    check("deliver(samples=32): deliver_report.json records samples == 32",
+          dr3["render"]["samples"] == 32 and dr3["requested"]["samples"] == 32 and d3["render"]["samples"] == 32,
+          f"{dr3['render']} {dr3['requested']}")
+    check("deliver(resolution=(320, 180)): effective resolution recorded + final.png size",
+          list(dr3["render"]["resolution"]) == [320, 180] and list(dr3["requested"]["resolution"]) == [320, 180]
+          and C.load_image_rgba_u8(os.path.join(sdir, "final.png")).shape[:2] == (180, 320),
+          f"{dr3['render']['resolution']}")
+    mp4 = dr3.get("mp4") or {}
+    check("deliver(render_mp4=True, samples=32): MP4 written with scene engine + 32 samples",
+          dr3["mp4_path"] and os.path.isfile(dr3["mp4_path"]) and mp4.get("samples") == 32
+          and mp4.get("engine") == dr3["render"]["engine"] and mp4.get("frame_count") == 3,
+          f"mp4={mp4} warns={[w['code'] for w in dr3['verdict']['warns']]}")
+    check("deliver(): no stale MP4 error warning",
+          not any(w["code"].startswith("DELIVER_") for w in dr3["verdict"]["warns"]))
+    check("render settings restored after MP4 (still output, range)",
+          sc.render.image_settings.media_type == "IMAGE" and sc.render.image_settings.file_format == "PNG"
+          and (sc.frame_start, sc.frame_end) == f_range)
+
 other = [w for w in caught if not issubclass(w.category, DeprecationWarning)]
 for w in other:
     print(f"  NOTE warning: {w.category.__name__}: {w.message}")

@@ -336,7 +336,19 @@ with warnings.catch_warnings(record=True) as caught:
     check("merge_verdicts", not merged["ok"] and len(merged["fails"]) == 1 and merged["warns"][0]["section"] == "materials"
           and set(merged["stats"]) == {"geometry", "materials"})
     token = B.generate_view_token()
-    check("token alphabet", len(token) == 3 and all(ch in B.TOKEN_ALPHABET for ch in token) and not set(token) & set("0O1I"))
+    check("token alphabet", len(token) == 3 and all(ch in B.TOKEN_ALPHABET for ch in token) and not set(token) & set("0O1I5S2Z"))
+    check("TOKEN_ALPHABET is the unambiguous 28-glyph set", B.TOKEN_ALPHABET == "ABCDEFGHJKLMNPQRTUVWXY346789"
+          and len(set(B.TOKEN_ALPHABET)) == 28, B.TOKEN_ALPHABET)
+    from blendy import _compat as _C
+    glyphs = {ch: _C._FONT[ch].ravel() for ch in B.TOKEN_ALPHABET}
+    check("every token char has its own 5x7 glyph", all(ch in _C._FONT for ch in B.TOKEN_ALPHABET)
+          and all(g.shape == (35,) and g.any() for g in glyphs.values()))
+    dists = sorted((int(np.count_nonzero(glyphs[a] != glyphs[b])), a, b)
+                   for i, a in enumerate(B.TOKEN_ALPHABET) for b in B.TOKEN_ALPHABET[i + 1:])
+    check("token glyphs pairwise distinct (>= 3 px apart)", dists[0][0] >= 3, f"closest {dists[:3]}")
+    many_tok = {B.generate_view_token(seed) for seed in range(400)}
+    check("seeded tokens never use 0/O/1/I/5/S/2/Z", not set("".join(many_tok)) & set("0O1I5S2Z")
+          and set("".join(many_tok)) <= set(B.TOKEN_ALPHABET))
     check("token seeded deterministic", B.generate_view_token(5) == B.generate_view_token(5))
     random.seed(1)
     a1 = B.generate_view_token()

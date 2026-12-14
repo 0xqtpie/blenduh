@@ -1808,20 +1808,35 @@ def _axis_side(side: str):
     return "XYZ".index(s[1]), (1.0 if s[0] == "+" else -1.0)
 
 
-def place(obj, on=None, align: str = "center", at=(0.0, 0.0), gap: float = 0.0,
-          against=None) -> dict:
+def place(obj, on=None, align: str = "center", at=None, gap: float = 0.0,
+          against=None, world=None) -> dict:
     """Exact placement from evaluated world-space bounds (modifiers included), metres.
 
-    * ``on="ground"`` (or ``None`` without ``against``): moves Z only so ``min_z == gap``.
+    * ``on="ground"`` (or ``None`` without ``against``): rests ``min_z == gap``. XY is kept,
+      unless ``at=(x, y)`` is given: then the evaluated XY bounds centre moves to world
+      ``(x, y)`` (``B.place(shard, on="ground", at=(0.2, -0.1))``).
     * ``on=other``: ``min_z == other.max_z + gap``; with ``align="center"`` XY is centred on
-      ``other`` plus ``at=(dx, dy)`` (``align="none"`` keeps XY).
+      ``other`` plus the offset ``at=(dx, dy)`` (default ``(0, 0)``; ``align="none"`` keeps XY).
+    * ``world=(wx, wy)``: the evaluated XY bounds centre goes to absolute world ``(wx, wy)``
+      whatever ``on`` is (``B.place(knob, on=body, world=(0.05, 0.0))``); overrides ``at``.
     * ``against=(other, "+X"|"-X"|"+Y"|"-Y")``: flush side-to-side with ``gap`` (``obj.min_x ==
       other.max_x + gap`` for "+X"); with ``align="center"`` the other horizontal axis is
-      centred on ``other`` (+ ``at``). Combine with ``on`` to also rest it (then ``gap`` is
-      the side gap only and Z rests flush).
+      centred on ``other`` (+ ``at``), or set from ``world``. Combine with ``on`` to also rest
+      it (then ``gap`` is the side gap only and Z rests flush).
     Returns ``{"delta": (dx, dy, dz), "min": ..., "max": ...}``.
     """
+    def _xy(v, name):
+        try:
+            x, y = (float(c) for c in v)
+        except (TypeError, ValueError):
+            raise ValueError(f"place({name}=...) must be an (x, y) pair, got {v!r}") from None
+        return x, y
+
+    at_xy = _xy(at, "at") if at is not None else None
+    world_xy = _xy(world, "world") if world is not None else None
+    rel = at_xy or (0.0, 0.0)
     lo, hi = C.evaluated_world_bounds([obj])
+    centre = (0.5 * (lo.x + hi.x), 0.5 * (lo.y + hi.y))
     delta = Vector((0.0, 0.0, 0.0))
     al = str(align).lower()
     if al not in ("center", "none", "keep"):
@@ -1836,19 +1851,24 @@ def place(obj, on=None, align: str = "center", at=(0.0, 0.0), gap: float = 0.0,
                 raise ValueError("place(on=...) must be 'ground', an object or an object name.")
         else:
             delta.z = z_gap - lo.z
+            if at_xy is not None and against is None:  # explicit ground XY (absolute)
+                delta.x = at_xy[0] - centre[0]
+                delta.y = at_xy[1] - centre[1]
     if on is not None and not isinstance(on, str):
         if on == obj:
             raise ValueError("place: cannot place an object on itself.")
         olo, ohi = C.evaluated_world_bounds([on])
         delta.z = ohi.z + z_gap - lo.z
         if al == "center" and against is None:
-            delta.x = 0.5 * (olo.x + ohi.x) + float(at[0]) - 0.5 * (lo.x + hi.x)
-            delta.y = 0.5 * (olo.y + ohi.y) + float(at[1]) - 0.5 * (lo.y + hi.y)
+            delta.x = 0.5 * (olo.x + ohi.x) + rel[0] - centre[0]
+            delta.y = 0.5 * (olo.y + ohi.y) + rel[1] - centre[1]
+    flush_axis = None
     if against is not None:
         other, side = against
         if isinstance(other, str):
             other = bpy.data.objects[other]
         axis, sgn = _axis_side(side)
+        flush_axis = axis
         olo, ohi = C.evaluated_world_bounds([other])
         if sgn > 0:
             delta[axis] = ohi[axis] + float(gap) - lo[axis]
@@ -1856,7 +1876,11 @@ def place(obj, on=None, align: str = "center", at=(0.0, 0.0), gap: float = 0.0,
             delta[axis] = olo[axis] - float(gap) - hi[axis]
         if al == "center" and axis in (0, 1):
             perp = 1 - axis
-            delta[perp] = 0.5 * (olo[perp] + ohi[perp]) + float(at[perp]) - 0.5 * (lo[perp] + hi[perp])
+            delta[perp] = 0.5 * (olo[perp] + ohi[perp]) + rel[perp] - centre[perp]
+    if world_xy is not None:  # absolute world XY wins (except along a flush ``against`` axis)
+        for ax in (0, 1):
+            if ax != flush_axis:
+                delta[ax] = world_xy[ax] - centre[ax]
     mw = obj.matrix_world.copy()
     mw.translation = mw.translation + delta
     obj.matrix_world = mw

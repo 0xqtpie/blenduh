@@ -1502,12 +1502,16 @@ def review(out_dir, targets=None, clay: bool = False, quality: str = "review",
 
 def deliver(out_dir, targets=None, quality: str = "final", save_blend: bool = True,
             allow_edge_touch: bool = False, render_mp4: bool = False,
-            include_uv: bool = False) -> dict:
+            include_uv: bool = False, samples=None, resolution=None) -> dict:
     """Final delivery: ``out_dir/final.png`` at ``quality`` (default ``final``: 1920x1080,
     128 spp Metal Cycles + GPU OIDN), optional ``out_dir/scene.blend`` (saved as a copy),
     optional ``animation.mp4`` (via ``motion.render_mp4`` when available), full audits,
     ``out_dir/deliver_report.json``, and the <= 15-line verdict block. UV gates run on hero
-    meshes that sample UVs (``include_uv=True``: on every hero mesh), as in ``review``."""
+    meshes that sample UVs (``include_uv=True``: on every hero mesh), as in ``review``.
+
+    ``samples=n`` / ``resolution=(w, h)`` override the tier for ``final.png`` (e.g.
+    ``samples=256`` for grainy glass/volumes); ``samples`` also drives the MP4. The
+    effective values are recorded in ``deliver_report.json["render"]``."""
     scene = _scene()
     out_dir = os.path.abspath(os.fspath(out_dir))
     os.makedirs(out_dir, exist_ok=True)
@@ -1516,9 +1520,11 @@ def deliver(out_dir, targets=None, quality: str = "final", save_blend: bool = Tr
         frame(cam, targets)
     t0 = time.perf_counter()
     final = render(os.path.join(out_dir, "final.png"), quality=quality, analyze=True,
-                   targets=targets, allow_edge_touch=allow_edge_touch)
+                   targets=targets, allow_edge_touch=allow_edge_touch,
+                   samples=samples, resolution=resolution)
     extra_warns = []
     mp4_path = None
+    mp4_info = None
     if render_mp4:
         try:
             from .motion import render_mp4 as _render_mp4
@@ -1529,7 +1535,8 @@ def deliver(out_dir, targets=None, quality: str = "final", save_blend: bool = Tr
         if _render_mp4 is not None:
             mp4_path = os.path.join(out_dir, "animation.mp4")
             try:
-                _render_mp4(scene, mp4_path, quality="review")
+                mp4_info = _render_mp4(scene, mp4_path, quality="review", engine="AUTO",
+                                       samples=samples)
             except Exception as e:
                 extra_warns.append({"code": "DELIVER_MP4_ERROR", "message": f"{type(e).__name__}: {e}"[:160]})
                 mp4_path = None
@@ -1550,6 +1557,10 @@ def deliver(out_dir, targets=None, quality: str = "final", save_blend: bool = Tr
         "blend_path": blend_path,
         "mp4_path": mp4_path,
         "render": {k: final[k] for k in ("engine", "device", "backend", "resolution", "samples", "time_s")},
+        "requested": {"samples": samples,
+                      "resolution": tuple(int(v) for v in resolution) if resolution is not None else None},
+        "mp4": ({k: mp4_info.get(k) for k in ("engine", "samples", "resolution", "frame_count", "bytes")}
+                if mp4_info else None),
         "quality": quality,
         "audits": audit_info,
         "total_time_s": round(time.perf_counter() - t0, 3),

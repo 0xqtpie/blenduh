@@ -29,7 +29,7 @@ os.makedirs(OUT, exist_ok=True)
 import bmesh  # noqa: E402
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
-from mathutils import Vector  # noqa: E402
+from mathutils import Matrix, Vector  # noqa: E402
 
 RESULTS = []
 T0 = time.time()
@@ -537,6 +537,73 @@ with warnings.catch_warnings(record=True) as caught:
     slo, shi = bounds(side)
     check("against -Y: side.max_y == base.min_y", abs(shi.y - lo.y) < 2e-6)
     check("bad side raises", raises(ValueError, B.place, side, against=(base, "+Q")) is not None)
+
+    print("== 10b. place at= / world=")
+    import inspect
+    sig = inspect.signature(B.place).parameters
+    check("place signature: at=None, world=None defaults", sig["at"].default is None and sig["world"].default is None)
+    shard = B.rounded_box("Shard", size=(0.06, 0.04, 0.02), edge_bevel=0.002)
+    shard.location = (0.7, -0.6, 0.25)
+    B.place(shard, on="ground")
+    s_lo, s_hi = bounds(shard)
+    sc_ = (s_lo + s_hi) / 2
+    check("place(on='ground'): keeps XY, rests min_z == 0", abs(sc_.x - 0.7) < 2e-6 and abs(sc_.y + 0.6) < 2e-6
+          and abs(s_lo.z) < 2e-6, f"{tuple(sc_)} z0 {s_lo.z}")
+    B.place(shard, on="ground", at=(0.2, -0.1))
+    s_lo, s_hi = bounds(shard)
+    sc_ = (s_lo + s_hi) / 2
+    check("place(on='ground', at=(0.2, -0.1)): XY centre moves there", abs(sc_.x - 0.2) < 2e-6
+          and abs(sc_.y + 0.1) < 2e-6 and abs(s_lo.z) < 2e-6, f"{tuple(sc_)} z0 {s_lo.z}")
+    B.place(shard, on="ground", at=(-0.3, 0.15), gap=0.01)
+    s_lo, s_hi = bounds(shard)
+    sc_ = (s_lo + s_hi) / 2
+    check("place(on='ground', at=..., gap=0.01): XY + gap", abs(sc_.x + 0.3) < 2e-6 and abs(sc_.y - 0.15) < 2e-6
+          and abs(s_lo.z - 0.01) < 2e-6, f"{tuple(sc_)} z0 {s_lo.z}")
+    shard2 = B.rounded_box("Shard2", size=(0.05, 0.05, 0.02), edge_bevel=0.002)
+    shard2.location = (1.0, 1.0, 1.0)
+    B.place(shard2, at=(0.25, 0.3))
+    s2lo, s2hi = bounds(shard2)
+    check("place(at=...) with on=None goes to ground XY", abs((s2lo.x + s2hi.x) / 2 - 0.25) < 2e-6
+          and abs((s2lo.y + s2hi.y) / 2 - 0.3) < 2e-6 and abs(s2lo.z) < 2e-6)
+    check("two ground at= placements no longer stack at the origin", (sc_ - (s2lo + s2hi) / 2).length > 0.1)
+    # Off-origin, asymmetric object: XY centre comes from evaluated bounds, not the origin.
+    lop = B.rounded_box("Lopsided", size=(0.08, 0.04, 0.03), edge_bevel=0.002)
+    lop.data.transform(Matrix.Translation((0.1, 0.0, 0.0)))
+    lop.location = (0.0, 0.0, 0.5)
+    B.place(lop, on="ground", at=(0.2, -0.1))
+    llo, lhi = bounds(lop)
+    check("ground at= uses evaluated bounds centre (offset mesh)", abs((llo.x + lhi.x) / 2 - 0.2) < 2e-6
+          and abs((llo.y + lhi.y) / 2 + 0.1) < 2e-6 and abs(lop.location.x - 0.1) < 2e-6, f"loc {tuple(lop.location)}")
+    body = B.rounded_box("PlaceBody", size=(0.2, 0.12, 0.05), edge_bevel=0.003)
+    body.location = (0.5, 0.4, 0.0)
+    B.place(body, on="ground")
+    b_lo, b_hi = bounds(body)
+    bc = (b_lo + b_hi) / 2
+    nub = B.chamfered_cylinder("Nub", radius=0.01, depth=0.01, bevel_width=0.001, origin="center")
+    nub.location = (-2, -2, -2)
+    B.place(nub, on=body, at=(0.05, 0.0))
+    n_lo, n_hi = bounds(nub)
+    nc = (n_lo + n_hi) / 2
+    check("place(on=body, at=(0.05, 0)): relative to body centre", abs(nc.x - (bc.x + 0.05)) < 2e-6
+          and abs(nc.y - bc.y) < 2e-6 and abs(n_lo.z - b_hi.z) < 2e-6, f"{tuple(nc)} body {tuple(bc)}")
+    B.place(nub, on=body, world=(0.05, 0.0))
+    n_lo, n_hi = bounds(nub)
+    nc = (n_lo + n_hi) / 2
+    check("place(on=body, world=(0.05, 0)): absolute world XY, rests on body", abs(nc.x - 0.05) < 2e-6
+          and abs(nc.y) < 2e-6 and abs(n_lo.z - b_hi.z) < 2e-6, f"{tuple(nc)}")
+    B.place(nub, on=body, at=(0.9, 0.9), world=(0.45, 0.42))
+    n_lo, n_hi = bounds(nub)
+    nc = (n_lo + n_hi) / 2
+    check("world= overrides at=", abs(nc.x - 0.45) < 2e-6 and abs(nc.y - 0.42) < 2e-6)
+    B.place(shard2, on="ground", world=(-0.4, -0.4))
+    s2lo, s2hi = bounds(shard2)
+    check("place(on='ground', world=...): absolute XY", abs((s2lo.x + s2hi.x) / 2 + 0.4) < 2e-6
+          and abs((s2lo.y + s2hi.y) / 2 + 0.4) < 2e-6 and abs(s2lo.z) < 2e-6)
+    B.place(side, on="ground", against=(base, "+X"), world=(0.0, -0.33))
+    slo, shi = bounds(side)
+    check("against +X with world=: flush X kept, Y from world", abs(slo.x - hi.x) < 2e-6
+          and abs((slo.y + shi.y) / 2 + 0.33) < 2e-6, f"{tuple(slo)} {tuple(shi)}")
+    check("bad at= raises ValueError", raises(ValueError, B.place, shard, on="ground", at=0.2) is not None)
 
     # ------------------------------------------------------------------ boolean_cut
     print("== 11. boolean_cut")

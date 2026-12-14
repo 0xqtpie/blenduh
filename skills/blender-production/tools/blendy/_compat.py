@@ -1042,12 +1042,15 @@ def format_verdict_block(title: str, verdict: dict, sheet_path=None, token=None,
     return "\n".join([head] + body + tail)
 
 
-TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+# Proof-token glyphs: every pair is distinct in the 5x7 font at a glance. Excluded because
+# they read as each other in a small bitmap: 0/O, 1/I, 5/S, 2/Z.
+TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRTUVWXY346789"
 
 
 def generate_view_token(seed=None) -> str:
-    """Return a 3-char proof token (no 0/O/1/I). Uses ``secrets`` unless seeded, so the
-    global ``random.seed`` set by ``new_scene`` never makes tokens predictable."""
+    """Return a 3-char proof token from ``TOKEN_ALPHABET`` (no 0/O/1/I/5/S/2/Z). Uses
+    ``secrets`` unless seeded, so the global ``random.seed`` set by ``new_scene`` never
+    makes tokens predictable."""
     if seed is None:
         return "".join(secrets.choice(TOKEN_ALPHABET) for _ in range(3))
     rng = random.Random(seed)

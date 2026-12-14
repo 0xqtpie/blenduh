@@ -483,6 +483,38 @@ with warnings.catch_warnings(record=True) as caught:
     check("still output restored (IMAGE/PNG), range restored", imgs.media_type == "IMAGE" and imgs.file_format == "PNG"
           and (sc.frame_start, sc.frame_end) == (1, 48))
 
+    print("== 11. render_mp4 engine='AUTO' + samples=")
+    import inspect
+    msig = inspect.signature(B.render_mp4).parameters
+    check("render_mp4 signature: engine='AUTO', samples=None",
+          msig["engine"].default == "AUTO" and msig["samples"].default is None)
+    eng0 = sc.render.engine
+    sc.render.engine = "CYCLES"
+    sc.cycles.samples = 77
+    sc.render.resolution_x, sc.render.resolution_y = 800, 450
+    before = (sc.render.engine, sc.cycles.samples, sc.eevee.taa_render_samples,
+              sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage)
+    auto_path = os.path.join(OUT, "motion_auto.mp4")
+    t0 = time.time()
+    ma = B.render_mp4(sc, auto_path, quality="draft", frame_start=1, frame_end=3, engine="AUTO", samples=16)
+    timings["mp4_auto"] = time.time() - t0
+    with open(ma["path"], "rb") as fh:
+        blob = fh.read()
+    check("AUTO inherits the scene's Cycles engine, samples=16 forwarded",
+          ma["engine"] == "CYCLES" and ma["samples"] == 16, f"{ma['engine']} {ma['samples']}")
+    check("AUTO mp4 valid (ftyp + avc1, 3 frames)", ma["bytes"] > 1000 and blob[4:8] == b"ftyp" and b"avc1" in blob
+          and ma["frame_count"] == 3, f"{ma['bytes']} B")
+    after = (sc.render.engine, sc.cycles.samples, sc.eevee.taa_render_samples,
+             sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage)
+    check("engine / samples / resolution restored", after == before, f"{before} -> {after}")
+    check("still output restored after AUTO mp4", sc.render.image_settings.media_type == "IMAGE"
+          and sc.render.image_settings.file_format == "PNG" and (sc.frame_start, sc.frame_end) == (1, 48))
+    sc.render.engine = "BLENDER_EEVEE"
+    me = B.render_mp4(sc, os.path.join(OUT, "motion_auto_eevee.mp4"), quality="draft", frame_start=1, frame_end=2)
+    check("AUTO default on an EEVEE scene renders EEVEE", me["engine"] == "BLENDER_EEVEE"
+          and sc.render.engine == "BLENDER_EEVEE")
+    sc.render.engine = eng0
+
     other = [w for w in caught]
 
 print("== warnings")

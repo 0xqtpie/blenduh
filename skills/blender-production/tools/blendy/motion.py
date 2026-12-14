@@ -1383,16 +1383,20 @@ def render_motion_filmstrip(scene, output_path, num_frames=8, frame_start=None, 
 # ---------------------------------------------------------------------------
 
 def render_mp4(scene, output_path, quality="review", frame_start=None, frame_end=None,
-               engine="BLENDER_EEVEE") -> dict:
+               engine="AUTO", samples=None) -> dict:
     """Render the animation to an H.264 MP4 headless and verify the file.
 
+    ``engine="AUTO"`` (default) renders with the scene's own engine (Cycles or EEVEE; any
+    other engine -> Cycles), so the MP4 matches ``final.png`` lighting and exposure.
+    ``samples=n`` overrides the ``quality`` tier's sample count.
     Sets ``image_settings.media_type = 'VIDEO'`` BEFORE ``file_format = 'FFMPEG'`` (5.x
     order), ``ffmpeg.format='MPEG4'``, ``codec='H264'``, ``constant_rate_factor='MEDIUM'``,
     no audio, RGB. Renders ``frame_start..frame_end`` (default scene range), moves the result
     to ``output_path`` if Blender named it differently, checks it exists, is non-empty and has
-    an ISO-BMFF ``ftyp`` box, then restores PNG still output and the frame range.
+    an ISO-BMFF ``ftyp`` box. The engine, samples, resolution, still-image output settings,
+    file path and frame range are restored in ``finally:``.
 
-    Returns ``{path, bytes, frames, fps, engine, quality, render_seconds}``.
+    Returns ``{path, bytes, frames, fps, engine, quality, samples, resolution, render_seconds}``.
     """
     scene = scene or bpy.context.scene
     if scene.camera is None:
@@ -1404,37 +1408,53 @@ def render_mp4(scene, output_path, quality="review", frame_start=None, frame_end
     os.makedirs(os.path.dirname(out), exist_ok=True)
     if os.path.exists(out):
         os.remove(out)
+    if engine is None or str(engine).upper() == "AUTO":
+        engine = scene.render.engine if scene.render.engine in ("CYCLES", "BLENDER_EEVEE") else "CYCLES"
 
     r = scene.render
-    saved = {"filepath": r.filepath, "range": (scene.frame_start, scene.frame_end),
-             "frame": scene.frame_current, "ext": r.use_file_extension}
-    info = C.configure_render_engine(scene, engine=engine, quality=quality)
     img = r.image_settings
-    img.media_type = "VIDEO"                 # MUST precede file_format in 5.x
-    img.file_format = "FFMPEG"
-    img.color_mode = "RGB"
-    ff = r.ffmpeg
-    ff.format = "MPEG4"
-    ff.codec = "H264"
-    ff.constant_rate_factor = "MEDIUM"
-    C._try_set(ff, "ffmpeg_preset", "GOOD")
-    C._try_set(ff, "audio_codec", "NONE")
-    C._try_set(ff, "gopsize", max(1, int(round(_effective_fps(scene)))))
-    r.use_file_extension = True
-    scene.frame_start, scene.frame_end = f0, f1
-    r.filepath = out
-    produced = r.frame_path(frame=f0)
+    saved = {"filepath": r.filepath, "range": (scene.frame_start, scene.frame_end),
+             "frame": scene.frame_current, "ext": r.use_file_extension,
+             "engine": r.engine, "res": (r.resolution_x, r.resolution_y, r.resolution_percentage),
+             "film_transparent": r.film_transparent,
+             "cycles_samples": scene.cycles.samples, "eevee_samples": scene.eevee.taa_render_samples,
+             "media_type": getattr(img, "media_type", None), "file_format": img.file_format,
+             "color_mode": img.color_mode, "color_depth": img.color_depth}
+    produced = None
     t0 = time.time()
     try:
+        info = C.configure_render_engine(scene, engine=engine, quality=quality, samples=samples)
+        img.media_type = "VIDEO"                 # MUST precede file_format in 5.x
+        img.file_format = "FFMPEG"
+        img.color_mode = "RGB"
+        ff = r.ffmpeg
+        ff.format = "MPEG4"
+        ff.codec = "H264"
+        ff.constant_rate_factor = "MEDIUM"
+        C._try_set(ff, "ffmpeg_preset", "GOOD")
+        C._try_set(ff, "audio_codec", "NONE")
+        C._try_set(ff, "gopsize", max(1, int(round(_effective_fps(scene)))))
+        r.use_file_extension = True
+        scene.frame_start, scene.frame_end = f0, f1
+        r.filepath = out
+        produced = r.frame_path(frame=f0)
+        t0 = time.time()
         bpy.ops.render.render(animation=True, scene=scene.name)
     finally:
         render_s = time.time() - t0
         scene.frame_start, scene.frame_end = saved["range"]
         r.filepath = saved["filepath"]
         r.use_file_extension = saved["ext"]
-        img.media_type = "IMAGE"             # restore still output (media_type first)
-        img.file_format = "PNG"
-        img.color_mode = "RGB"
+        if saved["media_type"] is not None:  # restore still output (media_type first)
+            C._try_set(img, "media_type", saved["media_type"])
+        C._try_set(img, "file_format", saved["file_format"])
+        C._try_set(img, "color_mode", saved["color_mode"])
+        C._try_set(img, "color_depth", saved["color_depth"])
+        r.engine = saved["engine"]
+        r.resolution_x, r.resolution_y, r.resolution_percentage = saved["res"]
+        r.film_transparent = saved["film_transparent"]
+        scene.cycles.samples = saved["cycles_samples"]
+        scene.eevee.taa_render_samples = saved["eevee_samples"]
         scene.frame_set(saved["frame"])
     if not os.path.isfile(out) and os.path.isfile(produced):
         os.replace(produced, out)
@@ -1449,5 +1469,5 @@ def render_mp4(scene, output_path, quality="review", frame_start=None, frame_end
         raise RuntimeError(f"render_mp4: {out} is not an MP4 container (header {head!r})")
     return {"path": out, "bytes": size, "frames": (f0, f1), "frame_count": f1 - f0 + 1,
             "fps": _effective_fps(scene), "engine": info["engine"], "quality": info["quality"],
-            "resolution": info["resolution"], "codec": "H264", "container": "MPEG4",
+            "samples": info["samples"], "resolution": tuple(info["resolution"]), "codec": "H264", "container": "MPEG4",
             "render_seconds": round(render_s, 3)}
