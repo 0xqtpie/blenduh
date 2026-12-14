@@ -8,8 +8,9 @@ compositor post and material / lighting audits (verified on Blender 5.3.1).
   preset ships as flat CG plastic.
 * ``material`` / ``create_material`` — build or rebuild in place (no ``.001``), assign to
   one object or many.
-* ``light_rig`` — 7 empirically calibrated rigs (studio softbox, dramatic rim, window,
-  three ``MULTIPLE_SCATTERING`` skies, night practical) that scale with the subject.
+* ``light_rig`` — 8 empirically calibrated rigs (studio softbox, dramatic rim, window,
+  three ``MULTIPLE_SCATTERING`` skies, night practical, ``hdri`` image-based lighting from a
+  file or a packed procedural studio) that scale with the subject.
 * ``backdrop`` — seamless cyclorama sweep or thick beveled slabs with their top at z = 0.
 * ``compositor_post`` — zero-warning ``scene.compositor_effects`` bloom / dispersion /
   vignette / grade stack.
@@ -203,14 +204,15 @@ MATERIAL_PRESETS: dict[str, dict] = {
         "roughness_range": (0.14, 0.24), "bump": 0.0,
         "emission": {"temp_k": 3000.0, "strength": 2.5},
     },
-    # v2.0: bold macro tectonic plates (0.16 m fracture network, wide primary fissures, sparse
-    # 25% hairlines) on ultra-clean glossy glass (v1.1 read as busy surface marbling).
-    "obsidian_magma": {  # jet-black volcanic glass, warped crimson -> amber molten fissures
-        "cls": "emissive", "props": _MG, "pattern": "obsidian_magma", "scale_m": 0.16,
-        "inputs": {"Base Color": (0.002, 0.002, 0.003), "Metallic": 0.0, "Roughness": 0.04,
+    # v3.0: 75-85% unbroken #050507 glass (roughness 0.04-0.09) split by sparse, bold, recessed
+    # tectonic fissures with a dark-crimson -> molten-orange ramp that stays orange-red under
+    # AgX at the default strength 3.5 (v2.0's webby veins washed out pale yellow-white).
+    "obsidian_magma": {  # jet-black volcanic glass, warped crimson -> orange molten fissures
+        "cls": "emissive", "props": _MG, "pattern": "obsidian_magma", "scale_m": 0.18,
+        "inputs": {"Base Color": (0.0015, 0.0015, 0.0021), "Metallic": 0.0, "Roughness": 0.06,
                    "IOR": 1.52, "Coat Weight": 0.9, "Coat Roughness": 0.02, "Coat IOR": 1.52},
-        "roughness_range": (0.025, 0.06), "bump": 0.05, "albedo_floor": 0.002,
-        "emission": {"temp_k": 1400.0, "strength": 2.8, "cracks": True},
+        "roughness_range": (0.04, 0.09), "bump": 0.05, "albedo_floor": 0.0015,
+        "emission": {"temp_k": 1400.0, "strength": 3.5, "cracks": True},
     },
 }
 
@@ -565,6 +567,14 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
     overrides = dict(overrides)
     temp_k = overrides.pop("temp_k", None)
     strength = overrides.pop("strength", None)
+    if spec["cls"] == "emissive" and "emission_strength" in overrides:
+        # v3.0: ``strength=`` and ``emission_strength=`` are aliases on emissive presets (v2.0
+        # set the Principled socket, which the pattern / Blackbody network then overwrote).
+        alias = overrides.pop("emission_strength")
+        if strength is not None and alias is not None and float(alias) != float(strength):
+            raise ValueError(f"material({preset!r}): strength={strength!r} conflicts with "
+                             f"emission_strength={alias!r} (they are aliases)")
+        strength = alias if strength is None else strength
     rrange = overrides.pop("roughness_range", None)
     bump = float(overrides.pop("bump", spec.get("bump", 0.0)))
     pattern = overrides.pop("pattern", spec.get("pattern"))
@@ -586,6 +596,8 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
     tree.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
 
     emission = dict(spec.get("emission") or {})
+    if strength is not None and cls == "emissive":
+        emission["strength"] = max(0.0, float(strength))  # BEFORE the pattern is built
 
     # Roughness band (optionally re-centred on a requested roughness).
     rmin, rmax = rrange if rrange is not None else spec["roughness_range"]
@@ -611,7 +623,7 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
     # Emission (Blackbody-driven unless an explicit colour was given).
     if cls == "emissive":
         t_k = float(temp_k if temp_k is not None else emission.get("temp_k", 3000.0))
-        strg = float(strength if strength is not None else emission.get("strength", 2.5))
+        strg = max(0.0, float(strength if strength is not None else emission.get("strength", 2.5)))
         mat["blenduh_temp_k"] = t_k
         if not emission.get("cracks"):
             if "color" in emission:
@@ -687,7 +699,8 @@ def create_material(name: str, preset: str, color=None, roughness=None, wear: fl
     driven by metre-scaled procedural breakup (``blenduh.textures`` if present, else
     inline noise). ``wear``/``smudge``/``dust`` in 0..1 add imperfections. Overrides:
     any Principled input as snake_case (``coat_weight=0.5``, ``thin_wall=True``) plus
-    ``temp_k``/``strength`` (emissive), ``roughness_range=(lo, hi)``, ``bump``,
+    ``temp_k``/``strength`` (emissive; ``emission_strength`` is an alias there, e.g.
+    ``material(obj, "obsidian_magma", strength=5.0)``), ``roughness_range=(lo, hi)``, ``bump``,
     ``pattern``, ``use_textures=False``, ``shadow_transparent`` (``clear_glass`` default
     True: shadow rays pass through a Transparent BSDF so light pools through windows).
     ``clear_glass`` is thin-wall glazing by default (``thin_wall=False`` for solid glass).
@@ -742,7 +755,7 @@ def material(target, preset: str, name=None, color=None, roughness=None, wear: f
 # ---------------------------------------------------------------------------
 
 LIGHT_RIG_PRESETS = ("softbox_product", "dramatic_rim", "window_light", "daylight_arch",
-                     "golden_hour", "blue_hour", "night_practical")
+                     "golden_hour", "blue_hour", "night_practical", "hdri")
 
 # Scattering-sky recipes (5.3.1 strength 1.0, calibrated view exposure).
 _SKY_RECIPES = {
@@ -756,6 +769,38 @@ _SKY_RECIPES = {
     "blue_hour": dict(elevation=-5.5, air=1.2, aerosol=1.5, ozone=2.2, sun_disc=False,
                       sun_size=0.545, exposure=0.6, rot_offset=180.0),
 }
+
+# v3.0 blue_hour photographic grade (applied after the physical sky, before Background):
+# the raw ozone-2.2 sky rendered fully saturated cobalt (sRGB R = 0). A Hue/Saturation pass
+# at ``saturation`` mutes it to a slate-indigo zenith and a pale-blue horizon, and
+# ``horizon_warmth`` blends toward a warm tint of the same luminance in the lowest ~20 deg of
+# sky (the faint peach twilight band). ``saturation=1, horizon_warmth=0`` is the raw physical sky.
+_BLUE_HOUR_SATURATION = 0.72
+_BLUE_HOUR_WARMTH = 0.20
+_BLUE_HOUR_WARM_TINT = (1.22, 0.95, 0.72)  # Rec.709 luminance ~= 1.0 (x sky luminance)
+_BLUE_HOUR_BAND = (0.0, 0.35)  # view-direction Z: full warmth at the horizon -> none at ~20 deg
+
+# v3.0 ``hdri`` image-based lighting. Without ``path`` a procedural float32 2:1
+# equirectangular studio is generated with numpy and packed into the .blend (reused on
+# reruns, never duplicated). Panel azimuths use the rig convention (0 = camera side -Y,
+# +az = camera-left -X); the key sits at the default ``key_azimuth`` (40 deg).
+_HDRI_IMAGE = "Blenduh_StudioIBL"
+_HDRI_SIZE = (1024, 512)
+_HDRI_VERSION = 3
+_HDRI_FALLBACKS = ("studio_soft",)
+_HDRI_OPTIONS = ("path", "strength", "rotation_deg", "background_visible", "background_color", "fallback")
+_HDRI_KEY_AZ = 40.0
+_HDRI_LINEAR_EXT = (".exr", ".hdr")
+_HDRI_EXT = (".exr", ".hdr", ".png", ".jpg", ".jpeg")
+_HDRI_BG_DEFAULT = (0.012, 0.012, 0.014)  # camera backdrop when the HDRI is hidden
+# (name, azimuth, elevation, half-width deg, half-height deg, radiance, linear RGB)
+_HDRI_PANELS = (
+    ("key", 40.0, 35.0, 17.0, 13.0, 10.0, (1.00, 0.86, 0.71)),     # warm ~4500 K softbox
+    ("fill", -70.0, 12.0, 28.0, 20.0, 1.4, (0.78, 0.88, 1.00)),   # cool broad fill panel
+    ("rim", 160.0, 22.0, 4.0, 24.0, 4.0, (0.96, 0.98, 1.00)),     # narrow back strip
+)
+_HDRI_DOME = ((0.46, 0.48, 0.52), (0.14, 0.14, 0.15))  # cyclorama zenith, horizon
+_HDRI_FLOOR = (0.022, 0.021, 0.020)
 
 _LIGHT_PREFIX = "BlenduhLight_"
 _REF_DIAG = 1.0  # rig numbers are authored for a subject whose bbox diagonal is 1 m
@@ -774,9 +819,20 @@ _RIM_WORLD_STRENGTH = 0.015
 _RIM_GRADIENT_GAIN = 1.6
 # v2.0 overhead sheen card (softbox_product): a large gradient card placed where flat
 # horizontal top plates mirror the camera, so anodized / brushed tops read silver, not black.
-_SHEEN_WATTS = 40.0  # = v1.1 overhead disk watts: same diffuse fill, now on the mirror ray
-_SHEEN_SIZE = (1.8, 1.1)     # x subject diag: long side horizontal
-_SHEEN_DIST = 2.3            # x subject diag, from the top-plate centre
+# v3.0: the v2.0 card (40 W, 1.8 x 1.1 at 2.3, smoothstep falloff, centred ON the mirror ray)
+# put its hot core straight onto chamfers / the plate under the knobs. The card now sits
+# further back (2.8), is wider (2.6 x 1.6, a longer roll-off), is lifted ``_SHEEN_LIFT_DEG``
+# above the mirror ray (the plate centre mirrors the card just below its core), uses a
+# windowed Gaussian falloff (no hard rim, no hot plateau), and its peak radiance
+# W / (area * pi) is ``_SHEEN_PEAK_SCALE`` of v2.0's.
+_SHEEN_V2_WATTS, _SHEEN_V2_SIZE = 40.0, (1.8, 1.1)  # v2.0 reference card (peak-radiance anchor)
+_SHEEN_SIZE = (2.6, 1.6)     # x subject diag: long side horizontal (wider soft roll-off)
+_SHEEN_DIST = 2.8            # x subject diag, from the top-plate centre
+_SHEEN_LIFT_DEG = 3.0        # card centre sits this far ABOVE the camera's mirror ray
+_SHEEN_PEAK_SCALE = 0.62     # peak radiance vs v2.0 (38% softer)
+_SHEEN_SIGMA = 0.55          # Gaussian falloff sigma in card half-widths (r = 1 at the edge)
+_SHEEN_WATTS = (_SHEEN_V2_WATTS * _SHEEN_PEAK_SCALE * (_SHEEN_SIZE[0] * _SHEEN_SIZE[1])
+                / (_SHEEN_V2_SIZE[0] * _SHEEN_V2_SIZE[1]))
 _SHEEN_ELEVATION = (6.0, 65.0)
 _SHEEN_DEFAULT_CAM_EL = 20.0  # assumed product camera elevation when the scene has no camera
 
@@ -884,15 +940,18 @@ def _link_to_subject(light_obj, objs, prefix, blockers=False):
     return coll
 
 
-def _gradient_softbox(light_obj, inner: float = 0.0, outer: float = 1.0):
+def _gradient_softbox(light_obj, inner: float = 0.0, outer: float = 1.0, sigma=None):
     """Give an AREA light a soft radial studio falloff (Cycles light node tree).
 
     ``Geometry.Parametric`` is the (u, v) position on the area light in 0..1, so
     ``r = |2 * (u, v) - 1|`` is 0 at the centre and 1 at the edge midpoints. Emission
     Strength = SMOOTHSTEP map of ``r`` from ``inner`` (1.0) to ``outer`` (0.0): a smooth
     centre-to-edge gradient instead of a hard uniform white rectangle in reflections.
-    Rebuild-safe (previous ``Blenduh_Grad*`` nodes are replaced). EEVEE ignores light node
-    trees and shows the uniform card. Returns the MapRange node."""
+    ``sigma`` (v3.0) makes it a windowed Gaussian: ``exp(-r^2 / (2 sigma^2))`` feeds the
+    MapRange's To Min, so Strength = Gaussian x smoothstep window (value AND slope reach 0
+    at the edge: no bright rim, no flat hot plateau). Rebuild-safe (previous
+    ``Blenduh_Grad*`` nodes are replaced). EEVEE ignores light node trees and shows the
+    uniform card. Returns the MapRange node."""
     ld = light_obj.data
     tree = C.ensure_light_nodes(ld)
     nodes, link = tree.nodes, tree.links.new
@@ -932,17 +991,40 @@ def _gradient_softbox(light_obj, inner: float = 0.0, outer: float = 1.0):
     link(geo.outputs["Parametric"], ctr.inputs[0])
     link(ctr.outputs["Vector"], ln.inputs[0])
     link(ln.outputs["Value"], mr.inputs["Value"])
+    if sigma is not None:
+        sq = nodes.new("ShaderNodeMath")
+        sq.name = "Blenduh_GradRadiusSq"
+        sq.operation = "MULTIPLY"
+        sq.location = (em.location.x - 400, em.location.y - 200)
+        gs = nodes.new("ShaderNodeMath")
+        gs.name = "Blenduh_GradGaussScale"
+        gs.operation = "MULTIPLY"
+        gs.location = (em.location.x - 300, em.location.y - 200)
+        gs.inputs[1].default_value = -1.0 / (2.0 * max(1e-3, float(sigma)) ** 2)
+        ex = nodes.new("ShaderNodeMath")
+        ex.name = "Blenduh_GradGaussian"
+        ex.operation = "EXPONENT"
+        ex.location = (em.location.x - 200, em.location.y - 200)
+        link(ln.outputs["Value"], sq.inputs[0])
+        link(ln.outputs["Value"], sq.inputs[1])
+        link(sq.outputs["Value"], gs.inputs[0])
+        link(gs.outputs["Value"], ex.inputs[0])
+        link(ex.outputs["Value"], mr.inputs["To Min"])  # Gaussian x smoothstep window
     link(mr.outputs["Result"], em.inputs["Strength"])
     light_obj["blenduh_gradient"] = (float(inner), float(outer))
+    if sigma is not None:
+        light_obj["blenduh_gradient_sigma"] = float(sigma)
+    elif "blenduh_gradient_sigma" in light_obj:
+        del light_obj["blenduh_gradient_sigma"]
     return mr
 
 
 def _sheen_card_direction(scene, top_point):
-    """Unit vector from the top-plate centre to where the camera's mirror ray leaves it.
+    """Unit vector from the top-plate centre to the sheen card centre.
 
     A flat horizontal plate mirrors the camera ray ``d`` to ``(d.x, d.y, -d.z)``; the card is
-    centred on that ray (elevation clamped to ``_SHEEN_ELEVATION`` so it stays an overhead
-    card). Without a scene camera a ``_SHEEN_DEFAULT_CAM_EL`` product camera on -Y is assumed."""
+    centred ``_SHEEN_LIFT_DEG`` above that ray (elevation clamped to ``_SHEEN_ELEVATION`` so it
+    stays an overhead card), so the plate mirrors its soft lower roll-off, not its core. Without a scene camera a ``_SHEEN_DEFAULT_CAM_EL`` product camera on -Y is assumed."""
     el = math.radians(_SHEEN_DEFAULT_CAM_EL)
     horiz = Vector((0.0, 1.0, 0.0))
     cam = getattr(scene, "camera", None)
@@ -953,8 +1035,36 @@ def _sheen_card_direction(scene, top_point):
             horiz = h.normalized()
             el = math.atan2(max(-d.z, 0.0), h.length)
     lo, hi = (math.radians(a) for a in _SHEEN_ELEVATION)
-    el = max(lo, min(hi, el))
+    el = max(lo, min(hi, el + math.radians(_SHEEN_LIFT_DEG)))
     return Vector((horiz.x * math.cos(el), horiz.y * math.cos(el), math.sin(el)))
+
+
+def _sheen_card_fit(scene, top_pt, card_dir, dist, objs, margin=0.9):
+    """Distance (m) at which the sheen card stays in front of set geometry.
+
+    Ray-casts from the top-plate centre along ``card_dir``; if a non-hero surface (sweep wall,
+    ceiling, prop) is hit before ``dist``, returns ``margin`` x that hit distance. A card behind
+    a backdrop wall still lights the hero through shadow linking, but every BSDF-sampled glossy
+    ray hits the wall, so its reflection collapses. Returns ``dist`` when nothing is in the way."""
+    try:
+        dg = bpy.context.evaluated_depsgraph_get()
+    except Exception:  # pragma: no cover - no depsgraph (should not happen in Blender)
+        return dist
+    hero = {o.name for o in objs}
+    origin = Vector(top_pt) + Vector(card_dir) * 1e-4
+    travelled = 0.0
+    for _ in range(16):
+        hit, loc, _n, _i, ob, _m = scene.ray_cast(dg, origin, Vector(card_dir), distance=dist - travelled)
+        if not hit:
+            return dist
+        step = (loc - origin).length
+        travelled += step
+        name = getattr(getattr(ob, "original", ob), "name", "")
+        if name not in hero:
+            return max(0.2 * dist, margin * travelled)
+        origin = loc + Vector(card_dir) * 1e-4
+        travelled += 1e-4
+    return dist
 
 
 def _negative_fill(coll, name, location, target, size_xy):
@@ -984,6 +1094,8 @@ def _reset_world(scene):
         scene.world = world
     tree = C.ensure_world_nodes(world)
     tree.nodes.clear()
+    for key in [k for k in world.keys() if k.startswith(("blenduh_sky_", "blenduh_hdri_"))]:
+        del world[key]
     out = tree.nodes.new("ShaderNodeOutputWorld")
     out.location = (600, 0)
     return world, tree, out
@@ -1067,6 +1179,191 @@ def _world_sky(scene, elevation, rotation, air, aerosol, ozone, sun_disc, sun_si
     return world, sky
 
 
+def _sky_grade(scene, sky, saturation=_BLUE_HOUR_SATURATION, horizon_warmth=_BLUE_HOUR_WARMTH):
+    """Insert Sky -> Hue/Saturation -> warm horizon blend -> Background (world tree).
+
+    ``saturation`` in 0..2 (1 = raw physical sky), ``horizon_warmth`` in 0..1 (0 = none).
+    The horizon blend is a VECTOR Mix from the graded sky toward ``_BLUE_HOUR_WARM_TINT`` x
+    the sky's own luminance (same brightness, warm hue), with factor ``horizon_warmth`` x a
+    smoothstep band on the view direction's Z, so it reads at any saturation. Returns
+    ``{"hue_sat", "tint_mix", "band"}`` nodes."""
+    sat = max(0.0, min(2.0, float(saturation)))
+    warm = max(0.0, min(1.0, float(horizon_warmth)))
+    tree = scene.world.node_tree
+    n, link = tree.nodes, tree.links.new
+    bg = next(nd for nd in n if nd.bl_idname == "ShaderNodeBackground")
+    hs = n.new("ShaderNodeHueSaturation")
+    hs.name = "Blenduh_SkySaturation"
+    hs.location = (-150, 250)
+    hs.inputs["Hue"].default_value = 0.5
+    hs.inputs["Saturation"].default_value = sat
+    hs.inputs["Value"].default_value = 1.0
+    hs.inputs["Fac"].default_value = 1.0
+    link(sky.outputs["Color"], hs.inputs["Color"])
+    bw = n.new("ShaderNodeRGBToBW")
+    bw.location = (50, 100)
+    link(hs.outputs["Color"], bw.inputs["Color"])
+    warm_col = n.new("ShaderNodeVectorMath")
+    warm_col.name = "Blenduh_SkyWarmColour"
+    warm_col.operation = "SCALE"
+    warm_col.location = (200, 100)
+    warm_col.inputs[0].default_value = _BLUE_HOUR_WARM_TINT
+    link(bw.outputs["Val"], warm_col.inputs["Scale"])
+    tc = n.new("ShaderNodeTexCoord")
+    tc.location = (-500, -250)
+    sep = n.new("ShaderNodeSeparateXYZ")
+    sep.location = (-300, -250)
+    band = n.new("ShaderNodeMapRange")
+    band.name = "Blenduh_SkyHorizonBand"
+    band.location = (-100, -250)
+    band.data_type = "FLOAT"
+    band.interpolation_type = "SMOOTHSTEP"
+    band.clamp = True
+    band.inputs["From Min"].default_value = _BLUE_HOUR_BAND[0]
+    band.inputs["From Max"].default_value = _BLUE_HOUR_BAND[1]
+    band.inputs["To Min"].default_value = warm
+    band.inputs["To Max"].default_value = 0.0
+    link(tc.outputs["Generated"], sep.inputs["Vector"])
+    link(sep.outputs["Z"], band.inputs["Value"])
+    mix = C.new_mix_node(tree, data_type="VECTOR", factor=0.0, location=(380, 0))
+    mix.name = "Blenduh_SkyHorizonWarmth"
+    link(band.outputs["Result"], C.mix_socket(mix, "Factor"))
+    link(hs.outputs["Color"], C.mix_socket(mix, "A"))
+    link(warm_col.outputs["Vector"], C.mix_socket(mix, "B"))
+    link(C.mix_socket(mix, "Result"), bg.inputs["Color"])
+    bg.location = (600, 0)
+    scene.world["blenduh_sky_saturation"] = sat
+    scene.world["blenduh_sky_horizon_warmth"] = warm
+    return {"hue_sat": hs, "tint_mix": mix, "band": band}
+
+
+def _studio_ibl_pixels(width: int, height: int) -> np.ndarray:
+    """Procedural HDR studio as a bottom-up ``(H, W, 4)`` float32 equirectangular array.
+
+    Blender's equirect lookup maps direction ``d`` to ``u = 0.5 - atan2(d.y, d.x) / 2pi``,
+    ``v = 0.5 + asin(d.z) / pi``; this inverts it per pixel centre. Layers: soft
+    overhead cyclorama dome (bright zenith -> dim horizon), dark studio floor below the
+    horizon, then soft-edged warm key / cool fill / narrow rim panels (radiance in
+    ``_HDRI_PANELS``, each with a gentle centre hot-spot and a smoothstep edge)."""
+    u = (np.arange(width, dtype=np.float64) + 0.5) / width
+    v = (np.arange(height, dtype=np.float64) + 0.5) / height
+    phi = (0.5 - u) * 2.0 * math.pi
+    theta = (v - 0.5) * math.pi
+    ct, st = np.cos(theta)[:, None], np.sin(theta)[:, None]
+    dx = ct * np.cos(phi)[None, :]
+    dy = ct * np.sin(phi)[None, :]
+    el = np.degrees(np.broadcast_to(np.arcsin(np.clip(st, -1.0, 1.0)), dx.shape))
+    az = np.degrees(np.arctan2(-dx, -dy))  # rig convention: 0 = -Y, +az = -X
+
+    def smooth(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    zen, hor = (np.array(c, dtype=np.float64) for c in _HDRI_DOME)
+    up = smooth(np.clip(el, 0.0, 90.0) / 90.0) ** 0.8
+    rgb = hor[None, None, :] + (zen - hor)[None, None, :] * up[..., None]
+    floor_w = smooth((-el + 3.0) / 6.0)[..., None]  # 0 above +3 deg -> 1 below -3 deg
+    rgb = rgb * (1.0 - floor_w) + np.array(_HDRI_FLOOR)[None, None, :] * floor_w
+    for _name, paz, pel, hw, hh, rad, col in _HDRI_PANELS:
+        daz = (az - paz + 180.0) % 360.0 - 180.0
+        x = np.abs(daz) * np.cos(np.radians(pel)) / hw  # ~angular units on the sphere
+        y = np.abs(el - pel) / hh
+        mask = (1.0 - smooth((x - 0.7) / 0.3)) * (1.0 - smooth((y - 0.7) / 0.3))
+        hot = 0.8 + 0.2 * (1.0 - np.clip(x * x + y * y, 0.0, 1.0))
+        rgb = rgb + (mask * hot * rad)[..., None] * np.array(col)[None, None, :]
+    out = np.ones((height, width, 4), dtype=np.float32)
+    out[..., :3] = rgb.astype(np.float32)
+    return out
+
+
+def _studio_ibl_image():
+    """The packed procedural studio IBL image (created once, reused on reruns)."""
+    w, h = _HDRI_SIZE
+    img = bpy.data.images.get(_HDRI_IMAGE)
+    if img is not None and (tuple(img.size) != (w, h) or not img.is_float
+                            or img.get("blenduh_ibl_version") != _HDRI_VERSION):
+        bpy.data.images.remove(img)
+        img = None
+    if img is None:
+        img = bpy.data.images.new(_HDRI_IMAGE, w, h, alpha=False, float_buffer=True)
+        img.colorspace_settings.name = "Linear Rec.709"
+        img.pixels.foreach_set(_studio_ibl_pixels(w, h).ravel())
+        img.pack()  # float buffer -> packed lossless OpenEXR inside the .blend
+        img["blenduh_ibl_version"] = _HDRI_VERSION
+    img.colorspace_settings.name = "Linear Rec.709"
+    return img
+
+
+def _load_hdri(path):
+    """``bpy.data.images.load(check_existing=True)`` + the right colour space."""
+    full = os.path.abspath(os.path.expanduser(os.fspath(path)))
+    ext = os.path.splitext(full)[1].lower()
+    if ext not in _HDRI_EXT:
+        raise ValueError(f"light_rig('hdri'): unsupported image type {ext!r} ({full}); "
+                         f"use one of {list(_HDRI_EXT)}")
+    if not os.path.isfile(full):
+        raise FileNotFoundError(f"light_rig('hdri'): no such file {full!r}")
+    img = bpy.data.images.load(full, check_existing=True)
+    img.colorspace_settings.name = "Linear Rec.709" if ext in _HDRI_LINEAR_EXT else "sRGB"
+    return img
+
+
+def _world_hdri(scene, image, strength=1.0, rotation_deg=0.0, background_visible=True,
+                background_color=None):
+    """TexCoord -> Mapping (Z rot) -> Environment -> Background [-> Mix(Is Camera Ray)].
+
+    The camera sees the HDRI unless ``background_visible=False`` or a ``background_color``
+    is given: then a Light Path ``Is Camera Ray`` mix shows that flat colour (default
+    ``_HDRI_BG_DEFAULT``) to the camera while every other ray keeps the full IBL lighting
+    and reflections."""
+    world, tree, out = _reset_world(scene)
+    n, link = tree.nodes, tree.links.new
+    tc = n.new("ShaderNodeTexCoord")
+    tc.location = (-1000, 0)
+    mp = n.new("ShaderNodeMapping")
+    mp.name = "Blenduh_HDRIMapping"
+    mp.vector_type = "POINT"
+    mp.location = (-800, 0)
+    mp.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(float(rotation_deg)))
+    env = n.new("ShaderNodeTexEnvironment")
+    env.name = "Blenduh_HDRI"
+    env.location = (-550, 0)
+    env.image = image
+    env.interpolation = "Linear"
+    env.projection = "EQUIRECTANGULAR"
+    bg = n.new("ShaderNodeBackground")
+    bg.name = "Blenduh_HDRILight"
+    bg.location = (-250, 100)
+    bg.inputs["Strength"].default_value = max(0.0, float(strength))
+    link(tc.outputs["Generated"], mp.inputs["Vector"])
+    link(mp.outputs["Vector"], env.inputs["Vector"])
+    link(env.outputs["Color"], bg.inputs["Color"])
+    hidden = (not background_visible) or background_color is not None
+    if hidden:
+        col = C.parse_color(background_color if background_color is not None else _HDRI_BG_DEFAULT)
+        cam_bg = n.new("ShaderNodeBackground")
+        cam_bg.name = "Blenduh_CameraBackdrop"
+        cam_bg.location = (-250, -150)
+        cam_bg.inputs["Color"].default_value = col
+        cam_bg.inputs["Strength"].default_value = 1.0
+        lp = n.new("ShaderNodeLightPath")
+        lp.location = (-250, 350)
+        mix = n.new("ShaderNodeMixShader")
+        mix.name = "Blenduh_HDRICameraMix"
+        mix.location = (250, 0)
+        link(lp.outputs["Is Camera Ray"], mix.inputs["Fac"])
+        link(bg.outputs["Background"], mix.inputs[1])      # Fac=0 -> IBL light + reflections
+        link(cam_bg.outputs["Background"], mix.inputs[2])  # Fac=1 -> camera backdrop
+        link(mix.outputs["Shader"], out.inputs["Surface"])
+    else:
+        link(bg.outputs["Background"], out.inputs["Surface"])
+    world["blenduh_world"] = "hdri"
+    world["blenduh_hdri_image"] = image.name
+    world["blenduh_hdri_rotation_deg"] = float(rotation_deg)
+    world["blenduh_hdri_background_visible"] = not hidden
+    return world, env
+
+
 def _polar(center, k, az_deg, dist, z):
     """Position at azimuth ``az_deg`` (0 = camera side -Y, +az = camera-left -X)."""
     a = math.radians(az_deg)
@@ -1080,7 +1377,7 @@ def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset
     w = k * k  # watts scale with subject size squared (irradiance at subject constant)
     coll = C.ensure_collection(coll_name)
     removed = _remove_rig(prefix)
-    lights, receivers, sky = [], [], None
+    lights, receivers, sky, hdri_info = [], [], None, None
     kept_exposure = float(scene.view_settings.exposure)
     fill_ratio = 2.0 ** (-float(key_fill_stops))
     az = float(key_azimuth)
@@ -1102,11 +1399,16 @@ def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset
         # straight above, outside that mirror ray, so flat anodized tops reflected black).
         top_pt = Vector((center.x, center.y, hi.z))
         card_dir = _sheen_card_direction(scene, top_pt)
-        top = _add_light(coll, P + "Top", "AREA", top_pt + card_dir * (_SHEEN_DIST * k), top_pt,
-                         _SHEEN_WATTS * w * float(options.get("sheen_strength", 1.0)), kelvin=5600,
-                         size=_SHEEN_SIZE[0] * k, size_y=_SHEEN_SIZE[1] * k, spread_deg=100.0)
-        _gradient_softbox(top, inner=0.0, outer=1.0)
+        # v3.0: as far back as the set allows (in front of any sweep wall); a pulled-in card
+        # shrinks with its distance (same angular size) at the same peak radiance (watts ~ area).
+        fit = _sheen_card_fit(scene, top_pt, card_dir, _SHEEN_DIST * k, objs) / (_SHEEN_DIST * k)
+        top = _add_light(coll, P + "Top", "AREA", top_pt + card_dir * (_SHEEN_DIST * k * fit), top_pt,
+                         _SHEEN_WATTS * w * fit * fit * float(options.get("sheen_strength", 1.0)),
+                         kelvin=5600, size=_SHEEN_SIZE[0] * k * fit, size_y=_SHEEN_SIZE[1] * k * fit,
+                         spread_deg=100.0)
+        _gradient_softbox(top, inner=0.0, outer=1.0, sigma=_SHEEN_SIGMA)
         top["blenduh_role"] = "sheen_card"
+        top["blenduh_sheen_fit"] = float(fit)
         flag = _negative_fill(coll, P + "NegFill", _polar(center, k, -(az + 120.0), 2.5, 0.2), center,
                               (1.6 * k, 2.0 * k))
         for L, block in ((rim, False), (top, True)):
@@ -1168,8 +1470,48 @@ def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset
         rot = float(options.get("sun_rotation_deg", az + r["rot_offset"]))
         _, sky = _world_sky(scene, options.get("sun_elevation_deg", r["elevation"]), rot,
                             r["air"], r["aerosol"], r["ozone"], r["sun_disc"], r["sun_size"])
+        if preset == "blue_hour":
+            _sky_grade(scene, sky, saturation=options.get("saturation", _BLUE_HOUR_SATURATION),
+                       horizon_warmth=options.get("horizon_warmth", _BLUE_HOUR_WARMTH))
         world_kind = "sky"
         exposure = r["exposure"]
+
+    elif preset == "hdri":
+        unknown = sorted(set(options) - set(_HDRI_OPTIONS))
+        if unknown:
+            raise TypeError(f"light_rig('hdri'): unknown options {unknown}; valid: {list(_HDRI_OPTIONS)}")
+        path = options.get("path")
+        fallback = options.get("fallback", "studio_soft")
+        rot = float(options.get("rotation_deg", 0.0))
+        source, error = None, None
+        image = None
+        if path is not None:
+            try:
+                image = _load_hdri(path)
+                source = image.filepath
+            except (OSError, RuntimeError, ValueError) as exc:
+                if fallback not in _HDRI_FALLBACKS:
+                    raise
+                error = f"{type(exc).__name__}: {exc}"
+                print(f"blenduh: light_rig('hdri') could not load {path!r} ({error}); "
+                      f"using the procedural {fallback!r} studio")
+        if image is None:
+            if fallback not in _HDRI_FALLBACKS:
+                raise ValueError(f"light_rig('hdri') needs path= or fallback in {list(_HDRI_FALLBACKS)}; "
+                                 f"got fallback={fallback!r}")
+            image = _studio_ibl_image()
+            source = f"procedural:{fallback}"
+            rot += az - _HDRI_KEY_AZ  # the procedural key follows key_azimuth
+        bg_col = options.get("background_color")
+        _, env = _world_hdri(scene, image, strength=float(options.get("strength", 1.0)),
+                             rotation_deg=rot,
+                             background_visible=bool(options.get("background_visible", True)),
+                             background_color=bg_col)
+        hdri_info = {"image": image.name, "source": source, "error": error, "rotation_deg": rot,
+                     "packed": image.packed_file is not None, "environment": env,
+                     "background_visible": bool(scene.world.get("blenduh_hdri_background_visible"))}
+        world_kind = "hdri"
+        exposure = 0.0
 
     elif preset == "night_practical":
         practical = _add_light(coll, P + "Practical", "AREA", _polar(center, k, az + 10.0, 1.3, 0.55),
@@ -1207,6 +1549,7 @@ def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset
         "receivers": receivers,
         "removed_previous": removed,
         "collection": coll.name,
+        "hdri": hdri_info,
     }
 
 
@@ -1216,15 +1559,25 @@ def light_rig(preset: str, subject=None, key_azimuth: float = 40.0, key_fill_sto
     """Build a physically calibrated lighting rig around ``subject``.
 
     Presets: ``softbox_product`` (4800 K key, cool fill ``key_fill_stops`` under, hero-linked
-    rim strip, hero-linked overhead soft-gradient sheen card on the camera's mirror ray off flat
-    top plates so anodized / brushed tops read silver, negative-fill flag, split studio world),
+    rim strip, hero-linked overhead windowed-Gaussian sheen card just above the camera's mirror
+    ray off flat top plates so anodized / brushed tops read satin without clipping chamfers,
+    negative-fill flag, split studio world),
     ``dramatic_rim`` (low-key studio, world 0.015: narrow linked teal/orange soft-gradient
     grazing rims at +/-130 deg that keep glossy black glass jet-black in the centre + dim
     raking key; ``split=False`` for neutral), ``window_light`` (warm raking sun + big window softbox + cool bounce),
     ``daylight_arch`` / ``golden_hour`` / ``blue_hour`` (``MULTIPLE_SCATTERING`` sky at
-    48 / 5 / -5.5 deg with calibrated exposure -4.3 / -3.0 / +0.6; blue hour is deep navy
-    twilight, ozone 2.2) and ``night_practical`` (deep-blue night +
-    warm practical). Sizes, distances and watts scale from the subject's evaluated bounds
+    48 / 5 / -5.5 deg with calibrated exposure -4.3 / -3.0 / +0.6; blue hour is a muted
+    slate-indigo twilight, ozone 2.2, graded by ``saturation=0.72`` (1 = raw physical sky) and
+    ``horizon_warmth=0.20`` (0..1 warm band in the lowest ~20 deg)), ``night_practical``
+    (deep-blue night + warm practical) and ``hdri`` (image-based lighting: ``path=`` .exr /
+    .hdr (linear) or .png / .jpg (sRGB), ``strength=1.0``, ``rotation_deg=0.0`` (Mapping Z),
+    ``background_visible=True`` (False: an Is Camera Ray mix shows ``background_color`` or
+    a dark studio grey to the camera while IBL lighting and reflections stay),
+    ``background_color=None``, ``fallback="studio_soft"`` (``path=None`` or an unloadable
+    file -> a packed numpy float32 studio: cyclorama dome, warm key softbox following
+    ``key_azimuth``, cool fill, rim strip, dark floor; ``fallback=None`` raises); the result's
+    ``"hdri"`` entry reports image, source and any load error). Sizes, distances and watts
+    scale from the subject's evaluated bounds
     (``subject`` may be an object, a list, or None -> ``hero_objects()`` -> 1 m cube).
     Re-running replaces the previous ``BlenduhLight_*`` rig. ``key_azimuth`` is measured
     from the camera side (-Y) toward camera-left; sky sun rotation follows it.
@@ -1232,7 +1585,8 @@ def light_rig(preset: str, subject=None, key_azimuth: float = 40.0, key_fill_sto
     ``preserve_exposure=True`` keeps the scene's current view exposure (+ ``exposure_offset``)
     instead of resetting it to the preset baseline.
     Options: ``sun_rotation_deg``, ``sun_elevation_deg``, ``dome_strength``,
-    ``sheen_strength`` (softbox_product), ``split``, ``world_strength`` (dramatic_rim).
+    ``sheen_strength`` (softbox_product), ``split``, ``world_strength`` (dramatic_rim),
+    ``saturation``, ``horizon_warmth`` (blue_hour), the ``hdri`` keys above.
     """
     key = (preset or "").lower()
     if key not in LIGHT_RIG_PRESETS:

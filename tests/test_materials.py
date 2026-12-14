@@ -847,14 +847,14 @@ with warnings.catch_warnings(record=True) as caught:
     mg = B.create_material("V11_Magma", "obsidian_magma")
     mb = M._principled_of(mg)
     es_src = mb.inputs["Emission Strength"].links[0].from_node
-    check("v2.0 obsidian_magma: jet-black glass (0.002, 0.002, 0.003), IOR 1.52, coat 0.9 @ 0.02, "
-          "roughness 0.025-0.06, emission 2.8",
-          max(abs(a - b) for a, b in zip(mb.inputs["Base Color"].default_value[:3], (0.002, 0.002, 0.003))) < 1e-5
+    check("v3.0 obsidian_magma: #050507 glass (0.0015, 0.0015, 0.0021), IOR 1.52, coat 0.9 @ 0.02, "
+          "roughness 0.04-0.09, emission 3.5",
+          max(abs(a - b) for a, b in zip(mb.inputs["Base Color"].default_value[:3], (0.0015, 0.0015, 0.0021))) < 1e-5
           and abs(mb.inputs["IOR"].default_value - 1.52) < 1e-6
           and abs(mb.inputs["Coat Weight"].default_value - 0.9) < 1e-6
           and abs(mb.inputs["Coat Roughness"].default_value - 0.02) < 1e-6
-          and es_src.bl_idname == "ShaderNodeMath" and abs(es_src.inputs[1].default_value - 2.8) < 1e-6
-          and tuple(mg["blenduh_roughness_range"]) == (0.025, 0.06),
+          and es_src.bl_idname == "ShaderNodeMath" and abs(es_src.inputs[1].default_value - 3.5) < 1e-6
+          and tuple(mg["blenduh_roughness_range"]) == (0.04, 0.09),
           f"base {tuple(round(c, 4) for c in mb.inputs['Base Color'].default_value[:3])}")
     an = B.create_material("V11_Anodized", "anodized_aluminum")
     bumps = [n for n in an.node_tree.nodes if n.bl_idname == "ShaderNodeBump"]
@@ -898,8 +898,10 @@ with warnings.catch_warnings(record=True) as caught:
             m_ &= cr * np.sign(side) >= 0
         return m_
 
-    def gradient_falloff(light_obj):
-        """The Blenduh_GradFalloff MapRange if Geometry.Parametric -> ... -> Emission Strength."""
+    def gradient_falloff(light_obj, gaussian=False):
+        """The Blenduh_GradFalloff MapRange if Geometry.Parametric -> ... -> Emission Strength.
+
+        ``gaussian=True`` (v3.0 sheen card): To Min must be driven by exp(-r^2 / 2 sigma^2)."""
         t_ = light_obj.data.node_tree
         em_ = next((n for n in t_.nodes if n.bl_idname == "ShaderNodeEmission"), None)
         if em_ is None or not em_.inputs["Strength"].is_linked:
@@ -908,8 +910,13 @@ with warnings.catch_warnings(record=True) as caught:
         par = [n for n in [mr_] + list(t_.nodes) if n.bl_idname == "ShaderNodeNewGeometry"
                and n.outputs["Parametric"].is_linked]
         ok_ = (mr_.bl_idname == "ShaderNodeMapRange" and mr_.interpolation_type == "SMOOTHSTEP" and mr_.clamp
-               and mr_.inputs["To Min"].default_value == 1.0 and mr_.inputs["To Max"].default_value == 0.0
-               and par and mr_.inputs["Value"].is_linked)
+               and mr_.inputs["To Max"].default_value == 0.0 and par and mr_.inputs["Value"].is_linked)
+        if gaussian:
+            ex_ = mr_.inputs["To Min"].links[0].from_node if mr_.inputs["To Min"].is_linked else None
+            ok_ = ok_ and ex_ is not None and ex_.operation == "EXPONENT" \
+                and ex_.inputs[0].links[0].from_node.inputs[1].default_value < 0.0
+        else:
+            ok_ = ok_ and not mr_.inputs["To Min"].is_linked and mr_.inputs["To Min"].default_value == 1.0
         return mr_ if ok_ else None
 
     # 12a. clear_glass: Transmission 1.0 -> no diffuse haze. A front-lit pane against black,
@@ -949,13 +956,16 @@ with warnings.catch_warnings(record=True) as caught:
     top_pt = Vector((0.0, 0.0, 0.14))
     d_cam = top_pt - pcam.location
     mirror = Vector((d_cam.x, d_cam.y, -d_cam.z)).normalized()
-    ang = math.degrees(mirror.angle((top.location - top_pt).normalized()))
+    card_dir = (top.location - top_pt).normalized()
+    ang = math.degrees(mirror.angle(card_dir))
+    lift = math.degrees(math.asin(card_dir.z) - math.asin(mirror.z))
     lk = top.light_linking
-    check("v2.0 softbox: overhead sheen card = AREA rectangle on the camera's mirror ray off the top plate",
+    check("v3.0 softbox: overhead sheen card = AREA rectangle lifted 3 deg above the camera's mirror ray",
           top.data.type == "AREA" and top.data.shape == "RECTANGLE" and top.get("blenduh_role") == "sheen_card"
-          and ang < 0.5 and not top.visible_camera, f"mirror-ray offset {ang:.2f} deg")
-    check("v2.0 softbox: sheen card is a soft radial gradient (Parametric -> SMOOTHSTEP -> Strength)",
-          gradient_falloff(top) is not None)
+          and abs(ang - M._SHEEN_LIFT_DEG) < 0.5 and abs(lift - M._SHEEN_LIFT_DEG) < 0.5 and not top.visible_camera,
+          f"mirror-ray offset {ang:.2f} deg, lift {lift:+.2f} deg")
+    check("v3.0 softbox: sheen card is a windowed Gaussian (Parametric -> exp(-r^2/2s^2) x SMOOTHSTEP -> Strength)",
+          gradient_falloff(top, gaussian=True) is not None and abs(top["blenduh_gradient_sigma"] - 0.55) < 1e-6)
     check("v2.0 softbox: sheen card hero-linked + shadow-linked (backdrop neither lit nor blocking)",
           lk.receiver_collection is not None and lk.blocker_collection is lk.receiver_collection
           and set(o.name for o in lk.receiver_collection.objects) == {"TopPlate"})
@@ -1032,6 +1042,378 @@ with warnings.catch_warnings(record=True) as caught:
     check("preserve_exposure also skips the calibrated sky exposure", abs(sc.view_settings.exposure + 1.2) < 1e-6)
     B.light_rig("daylight_arch", subject=ball2)
     check("sky rig without preserve_exposure still sets -4.3 EV", abs(sc.view_settings.exposure + 4.3) < 1e-6)
+
+    # ------------------------------------------------------------------
+    print("== 13. v3.0 look-dev fixes + HDRI rig (v2.0 blind visual eval)")
+
+    def bevel_box(name, dims, loc, width=0.004):
+        ob = slab(name, dims, loc)
+        bv = ob.modifiers.new("Bevel", "BEVEL")
+        bv.width, bv.segments, bv.limit_method = width, 3, "ANGLE"
+        return ob
+
+    def knob(name, loc):
+        me = bpy.data.meshes.new(name)
+        bm = bmesh.new()
+        bmesh.ops.create_cone(bm, cap_ends=True, segments=48, radius1=0.009, radius2=0.009, depth=0.012)
+        bm.to_mesh(me)
+        bm.free()
+        ob = bpy.data.objects.new(name, me)
+        ob.location = loc
+        B.link_to_collection(ob, "HERO")
+        B.set_smooth_shading(ob)
+        bv = ob.modifiers.new("Bevel", "BEVEL")
+        bv.width, bv.segments, bv.limit_method = 0.0015, 3, "ANGLE"
+        return ob
+
+    def clip_frac(img, mask):
+        return float((img[..., :3].max(axis=-1)[mask] >= 0.98).mean())
+
+    # 13a. softbox_product sheen card: dark chamfered anodized slab (#242830) + knobs never clip,
+    # top plate keeps a satin roll-off; the card's peak is 35-45% softer than v2.0.
+    B.new_scene(engine="CYCLES", quality="draft")
+    sb = bevel_box("SynthSlab", (0.24, 0.09, 0.02), (0, 0, 0.01))
+    knobs = [knob(f"SynthKnob{i}", (-0.08 + i * 0.035, 0.015, 0.026)) for i in range(4)]
+    hero = [sb] + knobs
+    B.material(sb, "anodized_aluminum", color="#242830")
+    B.material(knobs, "anodized_aluminum", color="#242830")
+    B.backdrop("sweep", subject=hero)
+    scam = add_camera(target=(0, 0, 0.012), loc=(0.16, -0.30, 0.26), lens=50.0)
+    rig = B.light_rig("softbox_product", subject=hero)
+    L = {o.name: o for o in rig["lights"]}
+    top = L["BlenduhLight_Top"]
+    k_ = rig["scale"]
+    top_pt = Vector((rig["center"][0], rig["center"][1], rig["subject_bounds"][1][2]))
+    peak = top.data.energy / (top.data.size * top.data.size_y)
+    peak_v2 = M._SHEEN_V2_WATTS * M._STUDIO_GAIN / (M._SHEEN_V2_SIZE[0] * M._SHEEN_V2_SIZE[1])
+    dist = (top.location - top_pt).length / k_
+    check("v3.0 softbox: sheen card pulled back (2.8 vs 2.3 x diag), wider, peak radiance 35-45% softer",
+          abs(dist - 2.8) < 1e-3 and top.data.size > 1.8 * k_ and 0.55 <= peak / peak_v2 <= 0.65,
+          f"dist {dist:.3f} x diag, peak {peak / peak_v2:.3f} x v2.0")
+    res_ = (640, 400)
+    st_d = render_stats(os.path.join(OUT, "v3_softbox_dark_slab.png"), res=res_, samples=64)
+    hm = B.render_hero_mask(os.path.join(OUT, "v3_softbox_dark_slab_mask.png"), targets=hero, camera=scam,
+                            resolution=res_) > 0.5
+    km = B.render_hero_mask(os.path.join(OUT, "v3_softbox_dark_knobs_mask.png"), targets=knobs, camera=scam,
+                            resolution=res_) > 0.5
+    bpy.context.scene.render.resolution_x, bpy.context.scene.render.resolution_y = res_
+    km_d = km.copy()  # knobs + their contact shadows / reflections: excluded from the plate gradient
+    for dy_ in range(-6, 7, 2):
+        for dx_ in range(-6, 7, 2):
+            km_d |= np.roll(np.roll(km, dy_, axis=0), dx_, axis=1)
+    km_d |= np.roll(km_d, 14, axis=0)  # the knob's reflection / shadow falls just below it
+    tmask = face_mask(scam, [Vector((x_, y_, 0.02)) for x_, y_ in
+                             ((-0.12, -0.045), (0.12, -0.045), (0.12, 0.045), (-0.12, 0.045))], res_, shrink=0.12) & ~km_d
+    tp = st_d["lum"][tmask]
+    gx = np.abs(np.diff(st_d["lum"], axis=1))[tmask[:, 1:] & tmask[:, :-1]]
+    cf = clip_frac(st_d["img"], hm)
+    print(f"     dark slab: hero clip {cf:.4f}  top p5 {np.percentile(tp, 5):.3f} p50 {np.median(tp):.3f} "
+          f"p95 {np.percentile(tp, 95):.3f}  step p99 {np.percentile(gx, 99):.4f}")
+    check("v3.0 softbox: dark chamfered #242830 slab + knobs, ZERO white clipping (clip_frac < 0.005)",
+          cf < 0.005 and hm.sum() > 5000, f"{cf:.4f} over {hm.sum()} px")
+    check("v3.0 softbox: dark top plate keeps a rich metallic roll-off (p95 - p5 > 0.15, p95 0.2-0.6, smooth)",
+          float(np.percentile(tp, 95) - np.percentile(tp, 5)) > 0.15 and 0.2 < float(np.percentile(tp, 95)) < 0.6
+          and float(np.percentile(gx, 99)) < 0.05,
+          f"p5 {np.percentile(tp, 5):.3f} p95 {np.percentile(tp, 95):.3f}")
+    # Sheen-card-only renders on the bright default anodized finish: v3.0 vs the v2.0 card.
+    B.material(sb, "anodized_aluminum", name="V3_SilverSlab")
+    sheen_only = {}
+    v3_consts = {n_: getattr(M, n_) for n_ in ("_SHEEN_LIFT_DEG", "_SHEEN_SIGMA", "_SHEEN_WATTS",
+                                               "_SHEEN_SIZE", "_SHEEN_DIST")}
+    v2_consts = {"_SHEEN_LIFT_DEG": 0.0, "_SHEEN_SIGMA": None, "_SHEEN_WATTS": 40.0,
+                 "_SHEEN_SIZE": (1.8, 1.1), "_SHEEN_DIST": 2.3}
+    for tag, consts in (("v2", v2_consts), ("v3", v3_consts)):
+        for n_, v_ in consts.items():
+            setattr(M, n_, v_)
+        r_ = B.light_rig("softbox_product", subject=hero)
+        for o in r_["lights"]:
+            if o.type == "LIGHT" and o.name != "BlenduhLight_Top":
+                o.hide_render = True
+        st_ = render_stats(os.path.join(OUT, f"v3_sheen_only_{tag}.png"), res=res_, samples=64)
+        sheen_only[tag] = (float(np.percentile(st_["lum"][tmask], 99)), clip_frac(st_["img"], hm),
+                           float(np.median(st_["lum"][tmask])))
+    for n_, v_ in v3_consts.items():
+        setattr(M, n_, v_)
+    B.light_rig("softbox_product", subject=hero)
+    print(f"     sheen card only on silver top plate (p99, clip, p50): v2.0 {np.round(sheen_only['v2'], 3)} "
+          f"v3.0 {np.round(sheen_only['v3'], 3)}")
+    check("v3.0 softbox: sheen card highlight peak visibly softer than v2.0 on bright anodized (p99 -0.05+), "
+          "still a satin silver sheen (p50 > 0.35), never clips",
+          sheen_only["v3"][0] < sheen_only["v2"][0] - 0.05 and sheen_only["v3"][2] > 0.35 and sheen_only["v3"][1] == 0.0,
+          f"v2 {np.round(sheen_only['v2'], 3)} v3 {np.round(sheen_only['v3'], 3)}")
+
+    # 13b. blue_hour photographic grade: saturation / horizon_warmth mood controls.
+    B.new_scene(engine="CYCLES", quality="draft")
+    house = cube("HouseProxy", (0, 0, 0.5), 1.0)
+    B.material(house, "concrete")
+    gnd = B.backdrop("ground", color="#5a5a58", subject=[house])
+    bcam = add_camera(target=(0, 0, 1.6), loc=(0.8, -5.0, 0.9), lens=24.0)
+    rig = B.light_rig("blue_hour", subject=[house])
+    rig = B.light_rig("blue_hour", subject=[house])  # idempotent rerun
+    wt = bpy.context.scene.world.node_tree
+    hs_nodes = [n for n in wt.nodes if n.bl_idname == "ShaderNodeHueSaturation"]
+    band = wt.nodes.get("Blenduh_SkyHorizonBand")
+    bg = next(n for n in wt.nodes if n.bl_idname == "ShaderNodeBackground")
+    check("v3.0 blue_hour: Sky -> Hue/Saturation 0.72 -> warm horizon band 0.20 -> Background (rerun-safe)",
+          len(hs_nodes) == 1 and abs(hs_nodes[0].inputs["Saturation"].default_value - 0.72) < 1e-6
+          and hs_nodes[0].inputs["Color"].links[0].from_node == rig["sky"]
+          and band is not None and abs(band.inputs["To Min"].default_value - 0.20) < 1e-6
+          and bg.inputs["Color"].is_linked and bg.inputs["Color"].links[0].from_node.name == "Blenduh_SkyHorizonWarmth"
+          and abs(bpy.context.scene.world["blenduh_sky_saturation"] - 0.72) < 1e-6)
+    res_ = (480, 270)
+    sky_m = None
+    sky_stats = {}
+    for tag, kw in (("raw", {"saturation": 1.0, "horizon_warmth": 0.0}), ("default", {}),
+                    ("subtle", {"saturation": 0.5, "horizon_warmth": 0.1}),
+                    ("rich_cold", {"saturation": 0.95, "horizon_warmth": 0.0}),
+                    ("rich", {"saturation": 0.95, "horizon_warmth": 0.45})):
+        r_ = B.light_rig("blue_hour", subject=[house], **kw)
+        st_ = render_stats(os.path.join(OUT, f"v3_blue_hour_{tag}.png"), res=res_, samples=24)
+        if sky_m is None:
+            sky_m = B.render_hero_mask(os.path.join(OUT, "v3_blue_hour_mask.png"), targets=[house, gnd],
+                                       camera=bcam, resolution=res_) < 0.5
+            sky_rows = np.where(sky_m.mean(axis=1) > 0.5)[0]
+            zen_sel = np.zeros_like(sky_m)
+            zen_sel[:30] = True
+            hor_sel = np.zeros_like(sky_m)
+            hor_sel[sky_rows[-24:-8]] = True  # low sky, above the scattering model's dark horizon line
+            zen_sel &= sky_m
+            hor_sel &= sky_m
+        im_ = st_["img"][..., :3]
+        zen, hor = im_[zen_sel].mean(axis=0), im_[hor_sel].mean(axis=0)
+        sky_stats[tag] = (zen, hor)
+        print(f"     blue_hour {tag:9s} zenith sRGB {np.round(zen, 3)} sat {sat(zen):.2f} | "
+              f"horizon sRGB {np.round(hor, 3)} sat {sat(hor):.2f} R/B {hor[0] / hor[2]:.3f}")
+    zr, hr = sky_stats["raw"]
+    zd, hd = sky_stats["default"]
+    check("v2.0 raw sky really was saturated cobalt (zenith R ~ 0, sat > 0.9)", zr[0] < 0.03 and sat(zr) > 0.9,
+          str(np.round(zr, 3)))
+    check("v3.0 blue_hour default: muted slate-indigo zenith (sat 0.45-0.75, B > G > R, R >= 0.08)",
+          0.45 < sat(zd) < 0.75 and zd[2] > zd[1] > zd[0] >= 0.08 and zd[2] > 1.4 * zd[0], str(np.round(zd, 3)))
+    check("v3.0 blue_hour default: brighter, paler, faintly warmer low sky (photographic twilight gradient)",
+          lum(hd) > lum(zd) and sat(hd) < sat(zd) and hd[0] / hd[2] > zd[0] / zd[2] + 0.03,
+          f"zenith {np.round(zd, 3)} horizon {np.round(hd, 3)}")
+    check("v3.0 blue_hour: saturation= dials mood (subtle < default < rich)",
+          sat(sky_stats["subtle"][0]) < sat(zd) - 0.1 < sat(sky_stats["rich"][0]) - 0.2,
+          f"{sat(sky_stats['subtle'][0]):.2f} < {sat(zd):.2f} < {sat(sky_stats['rich'][0]):.2f}")
+    hc, hw = sky_stats["rich_cold"][1], sky_stats["rich"][1]
+    check("v3.0 blue_hour: horizon_warmth= warms the horizon band only (R/B up, zenith unchanged)",
+          hw[0] / hw[2] > hc[0] / hc[2] + 0.08
+          and float(np.abs(sky_stats["rich"][0] - sky_stats["rich_cold"][0]).max()) < 0.01,
+          f"R/B {hc[0] / hc[2]:.3f} -> {hw[0] / hw[2]:.3f}")
+    B.light_rig("daylight_arch", subject=[house])
+    check("non-blue_hour skies stay ungraded (no Hue/Saturation, tags cleared)",
+          not any(n.bl_idname == "ShaderNodeHueSaturation" for n in bpy.context.scene.world.node_tree.nodes)
+          and "blenduh_sky_saturation" not in bpy.context.scene.world)
+
+    # 13c. light_rig("hdri"): packed procedural studio IBL + real .exr / .hdr / .png files.
+    B.new_scene(engine="CYCLES", quality="draft")
+    chrome = uv_sphere("HdriChrome", (-0.3, 0, 0.25), 0.25)
+    grey = uv_sphere("HdriGrey", (0.3, 0, 0.25), 0.25)
+    B.material(chrome, "mirror_chrome")
+    B.material(grey, "plastic_matte", color=(0.18, 0.18, 0.18))
+    B.backdrop("ground", color="#3a3a3a", subject=[chrome, grey])
+    hcam = add_camera(target=(0, 0, 0.25), loc=(0, -3.0, 0.7), lens=50.0)
+    sc = bpy.context.scene
+    n_worlds = len(bpy.data.worlds)
+    sc.view_settings.exposure = 1.3
+    rig = B.light_rig("hdri", subject=[chrome, grey])
+    img = bpy.data.images[rig["hdri"]["image"]]
+    wt = sc.world.node_tree
+    env = wt.nodes["Blenduh_HDRI"]
+    mp = env.inputs["Vector"].links[0].from_node
+    bgl = env.outputs["Color"].links[0].to_node
+    out_w = next(n for n in wt.nodes if n.bl_idname == "ShaderNodeOutputWorld")
+    check("hdri: procedural studio_soft IBL = packed float32 2:1 Linear Rec.709 image",
+          rig["world_kind"] == "hdri" and rig["hdri"]["source"] == "procedural:studio_soft" and rig["hdri"]["packed"]
+          and img.is_float and tuple(img.size) == (1024, 512) and img.colorspace_settings.name == "Linear Rec.709"
+          and img.packed_file is not None and not rig["lights"])
+    check("hdri: TexCoord.Generated -> Mapping (Z rot) -> Environment -> Background -> World Output",
+          mp.bl_idname == "ShaderNodeMapping" and mp.inputs["Vector"].links[0].from_socket.name == "Generated"
+          and mp.inputs["Rotation"].default_value[2] == 0.0 and env.image == img
+          and bgl.bl_idname == "ShaderNodeBackground" and out_w.inputs["Surface"].links[0].from_node == bgl)
+    check("hdri: default resets exposure to the 0 EV baseline", abs(sc.view_settings.exposure) < 1e-6)
+    px = np.empty(1024 * 512 * 4, np.float32)
+    img.pixels.foreach_get(px)
+    px = px.reshape(512, 1024, 4)
+    lum_px = lum((px[..., 0], px[..., 1], px[..., 2]))
+    key_px = px[lum_px > 5.0]
+    check("hdri: high dynamic range studio (warm key > 5, dark floor < 0.05, soft dome 0.3-0.6)",
+          float(lum_px.max()) > 8.0 and key_px.size and float(key_px[:, 0].mean()) > float(key_px[:, 2].mean())
+          and float(lum_px[:200].max()) < 0.05 and 0.3 < float(lum_px[-5:].mean()) < 0.6,
+          f"max {lum_px.max():.2f} floor {lum_px[:200].max():.3f} zenith {lum_px[-5:].mean():.3f}")
+    rig2 = B.light_rig("hdri", subject=[chrome, grey], preserve_exposure=True, exposure_offset=0.5)
+    check("hdri: rerun reuses the packed image + world (no .001), preserve_exposure + offset",
+          rig2["hdri"]["image"] == img.name and not any(i.name.startswith(img.name + ".") for i in bpy.data.images)
+          and len(bpy.data.worlds) == n_worlds and abs(sc.view_settings.exposure - 0.5) < 1e-6)
+    B.light_rig("hdri", subject=[chrome, grey], exposure_offset=0.5)
+    check("hdri: exposure_offset on the 0 EV baseline", abs(sc.view_settings.exposure - 0.5) < 1e-6)
+    B.light_rig("hdri", subject=[chrome, grey])
+    res_ = (400, 240)
+    st_h = render_stats(os.path.join(OUT, "v3_hdri_procedural.png"), res=res_, samples=48)
+    cm = B.render_hero_mask(os.path.join(OUT, "v3_hdri_chrome_mask.png"), targets=[chrome], camera=hcam,
+                            resolution=res_) > 0.5
+    gm = B.render_hero_mask(os.path.join(OUT, "v3_hdri_grey_mask.png"), targets=[grey], camera=hcam,
+                            resolution=res_) > 0.5
+    c_l, g_l = st_h["lum"][cm], st_h["lum"][gm]
+    c_hot = st_h["img"][..., :3][cm & (st_h["lum"] > np.percentile(c_l, 98))].mean(axis=0)
+    print(f"     hdri procedural: chrome p50 {np.median(c_l):.3f} p95 {np.percentile(c_l, 95):.3f} hot {np.round(c_hot, 3)} "
+          f"| grey p50 {np.median(g_l):.3f} p95 {np.percentile(g_l, 95):.3f} clip {clip_frac(st_h['img'], gm):.4f}")
+    check("hdri: chrome shows clean studio reflections (dome + warm key highlight, dark floor)",
+          float(np.percentile(c_l, 95)) > 0.6 and float(np.percentile(c_l, 5)) < 0.15 and c_hot[0] > c_hot[2],
+          f"p5 {np.percentile(c_l, 5):.3f} p95 {np.percentile(c_l, 95):.3f} hot {np.round(c_hot, 3)}")
+    check("hdri: 18% grey ball exposed for 0 EV (p50 0.15-0.6, no clipping)",
+          0.15 < float(np.median(g_l)) < 0.6 and clip_frac(st_h["img"], gm) == 0.0, f"{np.median(g_l):.3f}")
+    check("hdri: audit_lighting ok (world kind hdri)",
+          B.audit_lighting(subject=[chrome, grey])["ok"] and M._world_info(sc)["kind"] == "hdri")
+
+    # Real files: a dim dome + a bright RED panel at azimuth +90 (camera-left, -X), elevation 20.
+    def write_hdri(path, fmt, w=256, h=128):
+        u = (np.arange(w) + 0.5) / w
+        v = (np.arange(h) + 0.5) / h
+        ph = (0.5 - u) * 2.0 * math.pi  # Blender: u = 0.5 - atan2(y, x) / 2pi
+        th = (v - 0.5) * math.pi
+        x_ = np.cos(th)[:, None] * np.cos(ph)[None, :]
+        y_ = np.cos(th)[:, None] * np.sin(ph)[None, :]
+        z_ = np.broadcast_to(np.sin(th)[:, None], x_.shape)
+        a_ = np.zeros((h, w, 4), np.float32)
+        a_[..., :3] = np.where(z_[..., None] > 0, 0.25, 0.03)
+        d_ = np.stack([x_, y_, z_], axis=-1) @ np.array([-math.cos(math.radians(20)), 0.0, math.sin(math.radians(20))])
+        a_[d_ > math.cos(math.radians(14))] = (2.5, 0.05, 0.03, 1.0)  # stays red under AgX
+        a_[..., 3] = 1.0
+        if fmt == "PNG":
+            B.save_rgba_u8_png((np.clip(a_[::-1], 0, 1) ** (1 / 2.2) * 255).astype(np.uint8), path)
+            return path
+        im_ = bpy.data.images.new("TmpHdriWrite", w, h, alpha=False, float_buffer=True)
+        im_.pixels.foreach_set(a_.ravel())
+        im_.filepath_raw = path
+        im_.file_format = fmt
+        im_.save()
+        bpy.data.images.remove(im_)
+        return path
+
+    exr = write_hdri(os.path.join(OUT, "v3_test_ibl.exr"), "OPEN_EXR")
+    hdr = write_hdri(os.path.join(OUT, "v3_test_ibl.hdr"), "HDR")
+    png = write_hdri(os.path.join(OUT, "v3_test_ibl.png"), "PNG")
+
+    def red_side(tag, **kw):
+        r_ = B.light_rig("hdri", subject=[chrome, grey], **kw)
+        st_ = render_stats(os.path.join(OUT, f"v3_hdri_{tag}.png"), res=res_, samples=32)
+        im_ = st_["img"]
+        red = cm & (im_[..., 0] > 0.4) & (im_[..., 0] > 1.6 * im_[..., 1])
+        ys, xs = np.nonzero(cm)
+        cx = xs.mean()
+        side = float(np.nonzero(red)[1].mean() - cx) if red.sum() else 0.0
+        return r_, st_, int(red.sum()), side
+
+    r_e, st_e, n_e, side_e = red_side("exr_rot0", path=exr)
+    ie = bpy.data.images[r_e["hdri"]["image"]]
+    r_e2, _, _, _ = red_side("exr_rot0_again", path=exr)
+    check("hdri path=.exr: loaded via images.load(check_existing) as Linear Rec.709, no duplicate on rerun",
+          os.path.samefile(bpy.path.abspath(ie.filepath), exr) and ie.colorspace_settings.name == "Linear Rec.709"
+          and r_e["hdri"]["error"] is None and r_e2["hdri"]["image"] == ie.name
+          and sum(1 for i in bpy.data.images if os.path.basename(i.filepath) == "v3_test_ibl.exr") == 1)
+    r_r, st_r, n_r, side_r = red_side("exr_rot180", path=exr, rotation_deg=180.0)
+    mp = bpy.context.scene.world.node_tree.nodes["Blenduh_HDRIMapping"]
+    print(f"     hdri .exr red panel on chrome: rot 0 -> {n_e} px at dx {side_e:+.1f}; rot 180 -> {n_r} px at dx {side_r:+.1f}")
+    check("hdri: camera-left (-X) red panel reflects on the chrome's left; rotation_deg=180 swings it right",
+          n_e > 30 and n_r > 30 and side_e < -10.0 and side_r > 10.0
+          and abs(mp.inputs["Rotation"].default_value[2] - math.pi) < 1e-6, f"{side_e:+.1f} -> {side_r:+.1f}")
+    r_hid, st_hid, n_hid, side_hid = red_side("exr_hidden", path=exr, background_visible=False)
+    wt = bpy.context.scene.world.node_tree
+    mixw = wt.nodes.get("Blenduh_HDRICameraMix")
+    bg_rows = st_hid["img"][:25, :, :3].mean(axis=(0, 1))
+    bg_vis = st_e["img"][:25, :, :3].mean(axis=(0, 1))
+    check("hdri background_visible=False: Is Camera Ray mix hides the HDRI from the camera",
+          mixw is not None and mixw.inputs["Fac"].links[0].from_socket.name == "Is Camera Ray"
+          and mixw.inputs[1].links[0].from_node.name == "Blenduh_HDRILight"
+          and lum(bg_rows) < 0.08 and lum(bg_vis) > 0.2 and r_hid["hdri"]["background_visible"] is False,
+          f"backdrop {np.round(bg_rows, 3)} vs visible {np.round(bg_vis, 3)}")
+    check("hdri background_visible=False keeps full IBL lighting + reflections (chrome / grey unchanged)",
+          abs(n_hid - n_e) <= 0.15 * n_e and abs(float(np.median(st_hid["lum"][gm])) - float(np.median(st_e["lum"][gm]))) < 0.02,
+          f"red px {n_hid} vs {n_e}")
+    B.light_rig("hdri", subject=[chrome, grey], path=exr, background_color="#2a3a5a")
+    st_bc = render_stats(os.path.join(OUT, "v3_hdri_bgcolor.png"), res=res_, samples=8)
+    bc = st_bc["img"][:25, :, :3].mean(axis=(0, 1))
+    check("hdri background_color= shows that colour to the camera", bc[2] > bc[0] + 0.05, str(np.round(bc, 3)))
+    r_h = B.light_rig("hdri", subject=[chrome, grey], path=hdr, strength=0.5)
+    ih = bpy.data.images[r_h["hdri"]["image"]]
+    check("hdri path=.hdr: Linear Rec.709, strength= drives the Background",
+          ih.colorspace_settings.name == "Linear Rec.709"
+          and abs(bpy.context.scene.world.node_tree.nodes["Blenduh_HDRILight"].inputs["Strength"].default_value - 0.5) < 1e-6)
+    r_p = B.light_rig("hdri", subject=[chrome, grey], path=png)
+    check("hdri path=.png: LDR equirect loads as sRGB",
+          bpy.data.images[r_p["hdri"]["image"]].colorspace_settings.name == "sRGB")
+    r_f = B.light_rig("hdri", subject=[chrome, grey], path=os.path.join(OUT, "missing_studio.exr"))
+    check("hdri: unloadable path falls back to the procedural studio_soft IBL (error reported)",
+          r_f["hdri"]["source"] == "procedural:studio_soft" and "FileNotFoundError" in (r_f["hdri"]["error"] or ""))
+    check("hdri fallback=None + missing file -> FileNotFoundError",
+          raises(FileNotFoundError, B.light_rig, "hdri", path=os.path.join(OUT, "missing.exr"), fallback=None))
+    check("hdri unsupported extension -> ValueError (fallback=None)",
+          raises(ValueError, B.light_rig, "hdri", path=os.path.join(OUT, "studio.tif"), fallback=None))
+    check("hdri unknown option -> TypeError", raises(TypeError, B.light_rig, "hdri", rotation=90))
+    rk = B.light_rig("hdri", subject=[chrome, grey], key_azimuth=-40.0)
+    check("hdri procedural key follows key_azimuth (Mapping Z = key_azimuth - 40)",
+          abs(rk["hdri"]["rotation_deg"] + 80.0) < 1e-6)
+
+    # 13d. strength= / emission_strength= aliases on emissive presets (v2.0 ignored strength=).
+    B.new_scene(engine="CYCLES", quality="draft")
+    core = uv_sphere("MagmaCore", (0, 0, 0.15), 0.15)
+
+    def es_gain(mat):
+        es_ = M._principled_of(mat).inputs["Emission Strength"]
+        if not es_.is_linked:
+            return es_.default_value
+        n_ = es_.links[0].from_node
+        return n_.inputs[1].default_value if n_.bl_idname == "ShaderNodeMath" else n_.inputs["To Min"].default_value
+
+    g_s = es_gain(B.material(core, "obsidian_magma", strength=5.0))
+    g_es = es_gain(B.material(core, "obsidian_magma", emission_strength=4.0))
+    g_both = es_gain(B.material(core, "obsidian_magma", strength=6.0, emission_strength=6.0))
+    g_inl = es_gain(B.material(core, "obsidian_magma", strength=5.5, use_textures=False))
+    g_def = es_gain(B.material(core, "obsidian_magma"))
+    g_em = es_gain(B.create_material("V3_Emit", "emissive", emission_strength=7.0))
+    print(f"     emission gains: strength=5 -> {g_s}, emission_strength=4 -> {g_es}, both 6 -> {g_both}, "
+          f"inline 5.5 -> {g_inl}, default -> {g_def}, emissive emission_strength=7 -> {g_em}")
+    check("v3.0 material(obsidian_magma, strength=) drives the fissure emission (alias of emission_strength=)",
+          abs(g_s - 5.0) < 1e-6 and abs(g_es - 4.0) < 1e-6 and abs(g_both - 6.0) < 1e-6 and abs(g_inl - 5.5) < 1e-6
+          and abs(g_def - 3.5) < 1e-6)
+    check("v3.0 emissive preset honours emission_strength= (v2.0 reset it to 2.5)", abs(g_em - 7.0) < 1e-6)
+    check("conflicting strength= / emission_strength= -> ValueError",
+          raises(ValueError, B.material, core, "obsidian_magma", strength=2.0, emission_strength=3.0))
+    B.material(core, "obsidian_magma")
+    B.backdrop("ground", color="#101012", subject=[core])
+    mcam = add_camera(target=(0, 0, 0.15), loc=(0, -1.25, 0.32), lens=85.0)
+    B.light_rig("dramatic_rim", subject=[core])
+    res_ = (480, 360)
+    st_m = render_stats(os.path.join(OUT, "v3_magma_core_dramatic_rim.png"), res=res_, samples=48)
+    mm = B.render_hero_mask(os.path.join(OUT, "v3_magma_core_mask.png"), targets=[core], camera=mcam,
+                            resolution=res_) > 0.5
+    black = float((st_m["lum"][mm] < 0.08).mean())
+    # Emission-only pass (rig lights hidden, world off): the hue of the fissures themselves, not
+    # the studio rims reflecting in the glass (the metrics.py v1.0.0 confound).
+    for o in bpy.data.objects:
+        if o.name.startswith("BlenduhLight_") and o.type == "LIGHT":
+            o.hide_render = True
+    for n_ in bpy.context.scene.world.node_tree.nodes:
+        if n_.bl_idname == "ShaderNodeBackground":
+            n_.inputs["Strength"].default_value = 0.0
+    st_e = render_stats(os.path.join(OUT, "v3_magma_core_emission_only.png"), res=res_, samples=32)
+    im_ = st_e["img"][..., :3]
+    glowm = mm & (im_[..., 0] > 0.3)
+    g_rgb = im_[glowm].mean(axis=0)
+    hot = glowm & (st_e["lum"] >= np.percentile(st_e["lum"][glowm], 90))
+    h_rgb = im_[hot].mean(axis=0)
+    pale = float((im_[glowm].min(axis=-1) > 0.6).mean())
+    print(f"     magma core: black glass {black * 100:.1f}% (beauty) | emission-only glow {glowm.sum()} px "
+          f"sRGB {np.round(g_rgb, 3)}  hottest {np.round(h_rgb, 3)} G/R {h_rgb[1] / h_rgb[0]:.2f}  "
+          f"pale-white {pale * 100:.2f}%")
+    check("v3.0 obsidian_magma render: mostly glossy jet-black glass (>= 70% of hero px lum < 0.08)", black >= 0.70,
+          f"{black:.3f}")
+    check("v3.0 obsidian_magma render: orange-red fissures, hottest cores never pale yellow-white at strength 3.5 "
+          "(G/R < 0.62, B < 0.4 R, no pale-white glow)",
+          glowm.sum() > 300 and h_rgb[1] / h_rgb[0] < 0.62 and h_rgb[2] < 0.4 * h_rgb[0] and pale < 0.002,
+          f"hot {np.round(h_rgb, 3)} pale {pale:.4f}")
 
     other = [w for w in caught]
 
