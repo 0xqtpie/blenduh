@@ -609,6 +609,25 @@ with warnings.catch_warnings(record=True) as caught:
           and abs(f["value"] - 0.01) < 1e-4, str(v["fails"]))
     B.place(stacked, on=floater)
     check("resting part passes", B.audit_geometry([floater, stacked])["ok"])
+    # Regression (pergola mid-span): long slats resting across a narrow support beam with
+    # overhangs at both ends. Every slat vertex sits over an overhang and no face centre of
+    # either part lies over the other, so only the underside footprint grid finds the beam.
+    span_beam = B.rounded_box("SpanBeam", size=(0.08, 0.9, 0.12), edge_bevel=0.003)
+    span_beam.location = (20.0, 0.0, 0.0)
+    B.place(span_beam, on="ground")
+    span_slats = []
+    for k, (dx, dy) in enumerate(((0.15, 0.25), (-0.12, -0.3), (0.05, 0.12))):
+        s = B.rounded_box(f"SpanSlat{k}", size=(1.4, 0.06, 0.025), edge_bevel=0.002)
+        B.place(s, on=span_beam, at=(dx, dy), gap=0.001)
+        span_slats.append(s)
+    v = B.audit_geometry([span_beam] + span_slats)
+    check("slats resting mid-span on a narrow beam (overhangs both ends) -> 0 GEO_FLOATING",
+          "GEO_FLOATING" not in codes(v) and v["ok"], str(v["fails"]))
+    B.place(span_slats[0], on=span_beam, at=(0.15, 0.25), gap=0.01)
+    v = B.audit_geometry([span_beam] + span_slats)
+    f = next((i for i in v["fails"] if i["code"] == "GEO_FLOATING"), None)
+    check("same slat hovering 10 mm over the beam mid-span -> GEO_FLOATING ~0.01",
+          f is not None and f["object"] == "SpanSlat0" and abs(f["value"] - 0.01) < 2e-4, str(v["fails"]))
     razor = B.rounded_box("RazorBox", size=(0.2, 0.2, 0.2), edge_bevel=0.0)
     razor.location = (2, 0, 0)
     v = B.audit_geometry([razor])

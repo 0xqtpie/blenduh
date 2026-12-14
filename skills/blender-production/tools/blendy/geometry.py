@@ -2098,21 +2098,62 @@ def _pair_contact(a: dict, b: dict, float_tol: float, pen_tol: float) -> dict:
     return res
 
 
+def _underside_samples(a: dict, n_min: int = 5, n_max: int = 128) -> list:
+    """World points on ``a``'s actual underside over a grid across its bottom footprint.
+
+    Vertex probes alone miss a narrow support crossing under the middle of a long part
+    (a pergola slat resting mid-span on a beam: every vertex sits over the overhangs).
+    The grid has at least ``n_min`` interior samples per axis, densified along the long
+    axis so the spacing is <= a quarter of the short side (capped at ``n_max``). Each grid
+    point is projected up from below the footprint onto ``a``'s own surface, so sloped or
+    rounded bottoms report their true local underside, not ``min_z``.
+    """
+    bvh = a["bvh"]
+    if bvh is None:
+        return []
+    lo, hi = a["min"], a["max"]
+    ext = np.maximum(hi[:2] - lo[:2], 1e-9)
+    step = max(float(ext.min()) / 4.0, 1e-9)
+    counts = [int(min(n_max, max(n_min, math.ceil(e / step)))) for e in ext]
+    up = Vector((0.0, 0.0, 1.0))
+    z0 = float(lo[2]) - max(1e-4, 1e-3 * float(a["diag"]))
+    out = []
+    for i in range(counts[0]):
+        x = lo[0] + ext[0] * (i + 1) / (counts[0] + 1)
+        for j in range(counts[1]):
+            y = lo[1] + ext[1] * (j + 1) / (counts[1] + 1)
+            loc, _n, _i, _d = bvh.ray_cast(Vector((x, y, z0)), up)
+            if loc is not None:
+                out.append(loc)
+    return out
+
+
 def _gap_below(a: dict, others: list, ground_z: float) -> float:
-    """Smallest vertical gap from ``a``'s lowest vertices down to another surface / ground."""
+    """Smallest vertical gap from ``a``'s underside down to another surface / ground.
+
+    Probes both ``a``'s lowest vertices and a grid of points across its bottom footprint
+    (see ``_underside_samples``), casting straight down onto every other part and keeping
+    the minimum non-negative distance.
+    """
     pts = a["world_co"]
     best = float(a["min"][2] - ground_z)
     if len(pts) == 0:
         return best
-    low = pts[np.argsort(pts[:, 2])[:64]]
+    eps = max(1e-6, 1e-6 * float(a["diag"]))
+    probes = [Vector(p) for p in pts[np.argsort(pts[:, 2])[:64]]]
+    probes += _underside_samples(a)
     down = Vector((0.0, 0.0, -1.0))
+    lo_xy, hi_xy = a["min"][:2], a["max"][:2]
     for o in others:
         if o["bvh"] is None:
             continue
-        for p in low:
-            loc, _n, _i, dist = o["bvh"].ray_cast(Vector(p), down)
+        # Only parts whose footprint overlaps ours and that start below our top can support us.
+        if np.any(o["min"][:2] > hi_xy) or np.any(o["max"][:2] < lo_xy) or o["min"][2] > a["max"][2]:
+            continue
+        for p in probes:
+            loc, _n, _i, dist = o["bvh"].ray_cast(p + Vector((0.0, 0.0, eps)), down)
             if loc is not None:
-                best = min(best, dist)
+                best = min(best, max(0.0, dist - eps))
     return best
 
 

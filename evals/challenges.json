@@ -1,0 +1,90 @@
+{
+  "schema": "blendy-evals/challenges@1",
+  "frozen": "2026-12-14",
+  "source": "research/00-fable-architecture-taste.md section 3 (Fable blueprint)",
+  "blender": "5.3.1",
+  "protocol": {
+    "arms": {
+      "A": {"id": "baseline", "label": "BASELINE (NO SKILL)", "skill_installed": false, "extra_instruction": null},
+      "A_prime": {"id": "baseline_generic", "label": "BASELINE + GENERIC LOOP", "skill_installed": false,
+                  "extra_instruction": "Iterate: render often, open and look at every render you make, list the visible defects, and fix them before delivering."},
+      "B": {"id": "with_skill", "label": "WITH BLENDY SKILL", "skill_installed": true, "extra_instruction": null}
+    },
+    "same_for_every_arm": ["model", "effort", "harness", "Blender binary", "prompt", "output contract", "budget"],
+    "budget": {"wall_minutes": 45, "assets": "procedural only, no downloaded assets"},
+    "runs_per_arm_per_challenge": 3,
+    "execution": "one run at a time",
+    "failure_scoring": "a crash, timeout or missing deliverable scores 0/40 and is never dropped",
+    "score_command": "/Applications/Blender.app/Contents/MacOS/blender --background --factory-startup --python-exit-code 3 --python evals/metrics.py -- --challenge <id> --dir <run_dir> --out <score_json>",
+    "objective_points": 40,
+    "blind_visual_points": 60,
+    "pre_registered_failure": "pooled portfolio win rate under 65% against A, or any loss to A_prime, is reported as the skill not working",
+    "contract_preamble": "Work in Blender 5.3.1 headless. Deliver into the run directory you are given (out/): final.png at the exact resolution below, and scene.blend saved with the subject inside a collection named HERO and an active scene camera. Use procedural content only."
+  },
+  "template_overlap_policy": "Shipped templates are disclosed per challenge. No preset is named after an eval subject, and at least two challenges have no matching template.",
+  "challenges": [
+    {
+      "id": "c1_pocket_synth",
+      "title": "Pocket synth (product, hard-surface)",
+      "prompt": "Studio hero shot of a fictional pocket synthesizer: a slim anodized-aluminium slab about 24 × 9 × 2 cm with four knurled knobs, a 4 × 4 grid of translucent rubber pads with one lit, a small glowing display and a silk-screened label. Dark seamless backdrop, moody product lighting.",
+      "known_baseline_failure": "razor edges and flat plastic",
+      "template_overlap": "studio_hero.py",
+      "template_overlap_note": "studio_hero.py is a generic product-studio starter (limestone monolith + brass sphere); it shares the studio lighting/backdrop setup, not the subject.",
+      "deliverables": {"final.png": {"resolution": [1920, 1080]}, "scene.blend": {"hero_collection": "HERO", "active_camera": true}},
+      "exposure_band_hero_p50": [0.06, 0.72],
+      "framing_edge_touch_waived": false,
+      "held_out": "part count / dimensions / dark backdrop / unclipped emissive accent"
+    },
+    {
+      "id": "c2_dotted_pitcher",
+      "title": "Dotted pitcher (organic, UV integrity)",
+      "prompt": "A hand-thrown porcelain pitcher about 25 cm tall with a swelling belly, narrow neck, pulled spout and loop handle, glazed white with a regular grid of cobalt dots wrapping the whole body. Dots stay round and evenly spaced across belly, neck and handle. On a linen-covered table in window light. The pitcher carries one UV map; we will replace your texture with our own test grid.",
+      "known_baseline_failure": "oval dots",
+      "template_overlap": "none",
+      "template_overlap_note": "Nearest starter is studio_hero.py (studio sweep, not window light on a table); no template builds a lathed vessel or its UVs.",
+      "deliverables": {"final.png": {"resolution": [1920, 1080]}, "scene.blend": {"hero_collection": "HERO", "active_camera": true}},
+      "exposure_band_hero_p50": [0.12, 0.85],
+      "framing_edge_touch_waived": false,
+      "held_out": "harness UV checker swap (eval_uv_swap.png) + Jacobian stretch / flips / overlap"
+    },
+    {
+      "id": "c3_blue_hour_pavilion",
+      "title": "Blue-hour pavilion (architecture, atmosphere)",
+      "prompt": "Eye-level architectural photograph of a single-storey concrete-and-glass pavilion about 12 × 6 m on a wet stone terrace at blue hour. Warm interior light spills through floor-to-ceiling glazing onto the terrace. Thin ground mist, a few silhouetted pines behind.",
+      "known_baseline_failure": "a grey box under a flat sky",
+      "template_overlap": "exterior_arch.py",
+      "template_overlap_note": "exterior_arch.py is a daylight timber pergola in a courtyard; it shares the architectural camera/sun workflow, not the subject or the blue-hour look.",
+      "deliverables": {"final.png": {"resolution": [1920, 1080]}, "scene.blend": {"hero_collection": "HERO", "active_camera": true}},
+      "exposure_band_hero_p50": [0.06, 0.72],
+      "framing_edge_touch_waived": true,
+      "held_out": "building scale / glazing thickness / warm-interior vs cool-dusk contrast"
+    },
+    {
+      "id": "c4_robot_arm",
+      "title": "Pick-and-place arm (articulated motion)",
+      "prompt": "Animate a four-axis desktop robot arm (objects named `Base`, `Shoulder`, `Elbow`, `Wrist`, `Gripper`) that picks a 4 cm `Cube` from a tray, places it on a 12 cm pedestal and returns to its exact starting pose. 144 frames at 24 fps, 1280×720, with a studio look. Deliver frames or an mp4 (`animation.mp4`), a hero still (`final.png`), and `scene.blend`.",
+      "known_baseline_failure": "detached joints and a teleporting cube",
+      "template_overlap": "none",
+      "template_overlap_note": "No template animates anything; studio_hero.py's studio look is the only shared element.",
+      "deliverables": {"final.png": {"resolution": [1280, 720]}, "scene.blend": {"hero_collection": "HERO", "active_camera": true},
+                       "animation.mp4": {"min_bytes": 10240}},
+      "animation": {"frames": 144, "fps": 24, "min_frames": 120},
+      "required_objects": ["Base", "Shoulder", "Elbow", "Wrist", "Gripper", "Cube"],
+      "exposure_band_hero_p50": [0.06, 0.72],
+      "framing_edge_touch_waived": false,
+      "held_out": "joint separation / cube transport / pose closure / pops + harness 8-frame filmstrip (eval_filmstrip.png)"
+    },
+    {
+      "id": "c5_magma_core",
+      "title": "Magma core (shader, VFX)",
+      "prompt": "Hero shot of a cracked obsidian sphere about 30 cm across on wet black basalt, molten light glowing through the fissures, a few drifting embers and faint heat-lit smoke. The glow keeps its orange-red colour and does not clip to white. The obsidian still reads as glossy black glass.",
+      "known_baseline_failure": "white blobs for lava",
+      "template_overlap": "studio_hero.py",
+      "template_overlap_note": "studio_hero.py has a dark sweep and a sphere resting on a block; it shares staging, not the shader or VFX.",
+      "deliverables": {"final.png": {"resolution": [1920, 1080]}, "scene.blend": {"hero_collection": "HERO", "active_camera": true}},
+      "exposure_band_hero_p50": [0.03, 0.60],
+      "framing_edge_touch_waived": false,
+      "held_out": "sphere scale / lava saturation in top-1% pixels / white clipping / glossy-black obsidian"
+    }
+  ]
+}
