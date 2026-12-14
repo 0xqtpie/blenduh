@@ -29,6 +29,7 @@ cam = B.camera("HeroCamera", lens_mm=85)                    # becomes scene.came
 r = B.frame(cam, B.hero(), azimuth_deg=35, elevation_deg=18, fill_ratio=0.72,
             rule_of_thirds=(1/6, 0))                         # subject on the right third
 print(r["fill_x"], r["clipped_edge"], r["fstop"], r["focus_distance"])
+B.frame(cam, B.hero(), fill=0.68)                           # fill= is a short alias of fill_ratio=
 
 arch = B.camera("ArchCam", lens_mm=24, architectural_shift=True)
 B.frame(arch, [building], azimuth_deg=30, eye_height=1.6)   # level camera, shift_y frames the top
@@ -64,14 +65,16 @@ B.render("out/draft.png", quality="draft")            # + hero mask + analyze_re
 B.render("out/clay.png", clay=True)                    # neutral material_override, restored after
 B.review("out/pass1", clay=True)                       # stage 1: form, light, framing
 B.review("out/pass2")                                  # stage 2+: materials (include_motion=True for anim)
+B.review("out/pass3", detail_target=screen)            # DETAIL 100% on an object, its name, or an (x, y, z) point
 B.deliver("out/final")                                 # final.png 1920x1080/128, scene.blend, deliver_report.json
 ```
 
 - **UV gating:** `review` / `deliver` run UV FAIL gates only on hero meshes whose materials sample UVs (Image Texture, Texture Coordinate `UV`, UV Map, tangent-space normal map) or are tagged `obj["blenduh_require_uv"] = True`. Object-space procedural parts (every `B.material` preset by default) are skipped and listed in `report["audits"]["uv_skipped_object_space"]`; `include_uv=True` audits every hero mesh.
 - **Volumes in CLAY / masks:** volume-only objects (a `VOLUME` object, `obj["blenduh_volume"] = True`, or a mesh whose materials have a linked Volume and no Surface) are hidden in clay renders, the CLAY panel and `render_hero_mask`, so mist cubes never become opaque blocks or zero the hero mask.
-- **`review` sheet:** HERO (scene camera) · CLAY (same camera, neutral override) · DETAIL (100 mm close-up on the top-front edge, DOF off) · OVERVIEW (35 mm, 55° elevation, for grounding and scale). It runs every audit, writes `report.json` with `accepted: False`, and prints a ≤ 15-line verdict. The token appears only in the image.
+- **`review` sheet:** HERO (scene camera) · CLAY (same camera, neutral override) · DETAIL 100% · OVERVIEW (35 mm, 55° elevation, for grounding and scale). It runs every audit, writes `report.json` with `accepted: False`, and prints a ≤ 15-line verdict. The token appears only in the image. `quality="draft"` renders CLAY and OVERVIEW at half resolution without the denoiser (same sample budget), so draft passes stay fast.
+- **Decal-aware DETAIL:** first match wins: `detail_target=` (object, name or `(x, y, z)`) → the largest on-camera, camera-facing decal a hero carries (`B.apply_decal` tags `obj["blenduh_decal_regions"]`; a decal spanning more than half the frame is cropped to its densest ink) → a 100 mm close-up on the hero's top-front edge (DOF off). The first two render as an exact zoomed crop of the HERO camera, so the panel shows the same glare and the same knobs occluding a legend that the final shot will: if type is hidden or washed out there, move the key light or the camera, not the decal. `report["detail_target"]` records which target was used.
 - CLI: `blender_cli.py review scene.blend --out DIR [--clay] [--include-uv] [--include-motion]`, `blender_cli.py accept DIR TOKEN --defects "1. ...; 2. ...; 3. ..."`, `blender_cli.py deliver scene.blend --out DIR [--mp4]` (exits 2 on any FAIL).
-- Image codes: `IMG_SUBJECT_DARK` / `IMG_SUBJECT_BRIGHT` (hero p50 outside 0.14–0.72), `IMG_HIGHLIGHTS_CLIPPED` (> 3.5%), `IMG_SHADOWS_CRUSHED` (> 15%), `IMG_HERO_CROPPED`, `IMG_HERO_TOO_SMALL`, `IMG_LOW_CONTRAST`, `IMG_FLAT_SILHOUETTE`, `IMG_SATURATED_HIGHLIGHTS`, `IMG_BLANK`.
+- Image codes: `IMG_SUBJECT_DARK` / `IMG_SUBJECT_BRIGHT` (hero p50 outside 0.14–0.72), `IMG_HIGHLIGHTS_CLIPPED` (> 3.5%), `IMG_SHADOWS_CRUSHED` (> 15%), `IMG_HERO_CROPPED`, `IMG_HERO_SMALL` (a studio-scale hero under 3 m that fills < 30 % of the frame span and < 4.5 % of the pixels FAILs, < 36 % / < 6 % WARNs; the fix line says `B.frame(cam, B.hero(), fill=0.68)` or a longer lens; architecture and environments are exempt), `IMG_HERO_TOO_SMALL`, `IMG_LOW_CONTRAST`, `IMG_FLAT_SILHOUETTE`, `IMG_SATURATED_HIGHLIGHTS`, `IMG_BLANK`.
 - Budget: draft and review passes stay in one process (the first Cycles render of a process took 6.25 s vs 1.5 s later; a cold Metal kernel cache costs ~112 s once). Cap at four review passes. Never ship pass one.
 
 ## 4. Engine decision

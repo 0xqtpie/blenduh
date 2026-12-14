@@ -25,6 +25,7 @@ MODULE_ORDER = (
     ("motion", "motion & rigging (Tool 6)"),
     ("graphics", "graphics: decals, labels, panel art (Tool 7)"),
     ("environment", "environment: trees, terrain, scatter, mist (Tool 8)"),
+    ("ingest", "ingest: real-world assets (Tool 9)"),
 )
 
 # Flat convenience aliases exported by ``blenduh/__init__.py`` (alias -> target verb).

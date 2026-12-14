@@ -1,6 +1,6 @@
 """blenduh — production Blender 5.x toolkit: ``import blenduh as B``.
 
-One flat verb surface over the verified ``_compat`` foundation and the eight tools:
+One flat verb surface over the verified ``_compat`` foundation and the nine tools:
 
 * geometry    rounded_box, chamfered_cylinder, lathe, loft, extrude_profile, pipe,
               fuse_organic, array, boolean_cut, place, emboss_text, audit_geometry
@@ -14,6 +14,7 @@ One flat verb surface over the verified ``_compat`` foundation and the eight too
               check_ground_contact_and_clipping, render_motion_filmstrip, render_mp4
 * graphics    decal_canvas, DecalCanvas, apply_decal
 * environment pine_tree, tree_line, terrain_patch, scatter, mist_volume, PINE_DETAIL_LEVELS
+* ingest      import_asset, inspect_asset, SUPPORTED_FORMATS (glb/gltf/obj/fbx/usd*/stl/ply/blend)
 
 ``B.hero`` is an alias of ``B.hero_objects``. ``B.api_sheet()`` prints the one-line-per-verb
 cheat sheet generated from the code itself. Because the verb ``B.camera`` shadows the
@@ -31,10 +32,10 @@ from . import _api, _compat
 from ._compat import *  # noqa: F401,F403 - flat ergonomic verb surface
 from ._compat import __all__ as _compat_all
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 TOOL_MODULES = ("geometry", "textures", "materials", "uv_inspect", "camera", "motion",
-                "graphics", "environment")
+                "graphics", "environment", "ingest")
 
 __all__ = list(_compat_all)
 tools = SimpleNamespace(_compat=_compat)

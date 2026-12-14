@@ -11,7 +11,7 @@ no HERO collection), ``review``, ``deliver`` (clean scene -> 0, floating hero ->
 ``--samples N`` forwarded and recorded) and ``accept`` (bad token / placeholder defects
 rejected, real token accepted).
 
-Blender phase (this file under ``blender_cli.py run``) exercises all eight tools. The first six
+Blender phase (this file under ``blender_cli.py run``) exercises all nine tools. The first six
 share one scene:
 ``_compat.new_scene`` world / compositor reset, the flat ``import blenduh as B`` surface and
 ``api_sheet``, ``uv_inspect.analyze_uvs`` on EVERY ``geometry`` builder, real
@@ -22,15 +22,19 @@ plinth beside a knurled anodized dial and brushed-brass cap, lit by
 ``camera.frame``. ``graphics`` (``B.decal_canvas`` + ``B.apply_decal``: silk-screened synth
 faceplate, emissive OLED and a UV dot-grid cup) and ``environment`` (``B.terrain_patch`` +
 ``B.tree_line`` / ``B.pine_tree`` + ``B.scatter`` + ``B.mist_volume`` at dusk) each get their own
-scene, reached only through the flat ``import blenduh as B`` surface. It writes five
-verification sheets into ``gallery/``:
+scene, reached only through the flat ``import blenduh as B`` surface. v3.0 adds ``ingest``
+(``B.import_asset`` / ``B.inspect_asset`` on freshly exported .glb / .obj assets), the ``hdri``
+light rig, external-logo decals (``B.apply_decal(obj, image_path=...)``) and a decal-aware review
+DETAIL panel; the CLI phase also checks ``blender_cli.py mcp``. It writes five verification
+sheets into ``gallery/``:
 
-  gallery/verify_review_sheet.png          B.review(...)  4-panel sheet + burned-in token
+  gallery/verify_review_sheet.png          B.review(...)  4-panel sheet + burned-in token; DETAIL
+                                           100% crops onto the plinth's external logo decal
   gallery/verify_uv_pitcher.png            B.render_uv_diagnostic(pitcher, mode="BOTH")
   gallery/verify_material_calibration.png  B.render_calibration_sheet() (all 21 presets, v2.0
-                                           clear_glass / obsidian_magma / anodized_aluminum)
-  gallery/verify_graphics.png              decal faceplate render + its source canvas
-  gallery/verify_environment.png           dusk tree line + terrain + scatter + mist render
+                                           clear_glass / v3.0 obsidian_magma / anodized_aluminum)
+  gallery/verify_graphics.png              decal faceplate + external logo badge render + canvas
+  gallery/verify_environment.png           dusk lacy tree line + terrain + scatter + soft-edge mist
 
 UV stretch fixes this suite locks in (area-weighted p95, before -> after):
   lathe open vase      angle 1.836 -> 1.275, area 1.837 -> 1.247 (radius bands)
@@ -90,6 +94,8 @@ REQUIRED_VERBS = (
     # v2.0 tools 7 (graphics) and 8 (environment)
     "decal_canvas", "DecalCanvas", "apply_decal", "pine_tree", "tree_line", "terrain_patch",
     "scatter", "mist_volume", "PINE_DETAIL_LEVELS",
+    # v3.0 tool 9 (ingest)
+    "import_asset", "inspect_asset", "SUPPORTED_FORMATS",
 )
 
 # ===========================================================================
@@ -138,8 +144,8 @@ def blender_phase(out):
         check("api_sheet: one line per verb, full signatures",
               any(l.startswith("B.lathe(name, profile_rz, segments=64") for l in lines)
               and "B.hero = hero_objects" in lines, lines[0])
-        check("TOOL_MODULES / MODULE_ORDER include graphics + environment (same order)",
-              B.TOOL_MODULES[-2:] == ("graphics", "environment")
+        check("TOOL_MODULES / MODULE_ORDER include graphics + environment + ingest (same order)",
+              B.TOOL_MODULES[-3:] == ("graphics", "environment", "ingest")
               and [m for m, _t in _api.MODULE_ORDER[1:]] == list(B.TOOL_MODULES), str(B.TOOL_MODULES))
         check("B.<v2 verb> is the tool module's own object",
               B.decal_canvas is B.tools.graphics.decal_canvas and B.DecalCanvas is B.tools.graphics.DecalCanvas
@@ -147,9 +153,15 @@ def blender_phase(out):
               and B.mist_volume is B.tools.environment.mist_volume and B.scatter is B.tools.environment.scatter)
         check("api_sheet has graphics + environment sections with full signatures",
               any(l.startswith("## graphics") for l in lines) and any(l.startswith("## environment") for l in lines)
-              and any(l.startswith("B.apply_decal(obj, canvas_or_path, plane='XY'") for l in lines)
+              and any(l.startswith("B.apply_decal(obj, canvas_or_path=None, plane='XY'") for l in lines)
               and any(l.startswith("B.mist_volume(name, size=") for l in lines)
               and any(l.startswith("B.DecalCanvas") for l in lines))
+        check("v3.0: api_sheet has the ingest section + B.import_asset / B.inspect_asset signatures",
+              any(l.startswith("## ingest") for l in lines)
+              and any(l.startswith("B.import_asset(path, *, name=None, target_size=None") for l in lines)
+              and any(l.startswith("B.inspect_asset(target=None, audit=True)") for l in lines)
+              and B.import_asset is B.tools.ingest.import_asset and B.inspect_asset is B.tools.ingest.inspect_asset
+              and B.SUPPORTED_FORMATS is B.tools.ingest.SUPPORTED_FORMATS)
         summary["api_lines"] = len(lines)
 
         # ------------------------------------------------------------------ 1
@@ -299,6 +311,25 @@ def blender_phase(out):
         cap = B.chamfered_cylinder("BrassCap", radius=0.03, depth=0.008, bevel_width=0.0015)
         B.place(cap, on=dial)
         B.material(cap, "aged_brass", pattern="brushed_metal")
+        logo_png = os.path.join(out, "studio_logo.png")  # an "external" client logo file on disk
+        (B.decal_canvas(1200, 240, bg=None)
+         .circle(0.08, 0.5, 0.34, stroke="#2b2620", stroke_width=12)
+         .circle(0.08, 0.5, 0.15, fill="#2b2620")
+         .text(0.16, 0.5, "TERRA CERAMICS", scale=9, valign="middle", color="#2b2620")
+         .save(logo_png))
+        lmat = B.apply_decal(plinth, image_path=logo_png, plane="XZ", region=(-0.15, 0.15, 0.016, 0.054),
+                             roughness=0.6, name="Plinth_Logo")
+        regions = json.loads(plinth["blenduh_decal_regions"])
+        check("v3.0 B.apply_decal(image_path=...): packed -Y logo, aspect kept, review tag written",
+              plinth.data.materials[0] is lmat and lmat["blenduh_decal_side"] == "-Y"
+              and bpy.data.images[lmat["blenduh_decal_image"]].packed_file is not None
+              and plinth.get("blenduh_has_decal") is True and len(regions) == 1, str(regions)[:200])
+        try:
+            B.apply_decal(plinth, logo_png, image_path=logo_png)
+            both = False
+        except TypeError:
+            both = True
+        check("v3.0 B.apply_decal: canvas_or_path AND image_path= -> TypeError", both)
         heroes = B.hero()
         check("scene heroes = plinth, pitcher, handle, dial, cap",
               sorted(o.name for o in heroes) == ["BrassCap", "Dial", "Pitcher", "PitcherHandle", "Plinth"],
@@ -346,6 +377,10 @@ def blender_phase(out):
               str(raw["audits"]))
         print("    review verdict:", rep["ok"], [f["code"] for f in raw["verdict"]["fails"]],
               [w["code"] for w in raw["verdict"]["warns"]])
+        dt = raw.get("detail_target") or {}
+        check("v3.0 review: DETAIL 100% auto-targets the on-camera plinth logo decal (HERO-camera crop)",
+              dt.get("kind") == "decal" and dt.get("object") == "Plinth" and dt.get("decal") == "Plinth_Logo",
+              str({k: dt.get(k) for k in ("kind", "object", "decal", "face")}))
         img = B.load_image_rgba_u8(rep["sheet_path"])
         check("review sheet is a real composite (>= 1200 px wide, not blank)",
               img.shape[1] >= 1200 and float(img[..., :3].std()) > 10.0, str(img.shape))
@@ -373,10 +408,10 @@ def blender_phase(out):
               str(cg.inputs["Transmission Weight"].default_value))
         om_spec = B.MATERIAL_PRESETS["obsidian_magma"]
         om = M._principled_of(B.create_material("X_obsidian", "obsidian_magma"))
-        check("v2.0 obsidian_magma: 0.16 m plates, coat 0.9 @ 0.02, base 0.002, emissive cracks",
-              om_spec["scale_m"] == 0.16 and abs(om.inputs["Coat Weight"].default_value - 0.9) < 1e-6
+        check("v3.0 obsidian_magma: 0.18 m plates, coat 0.9 @ 0.02, base #050507, emissive cracks",
+              om_spec["scale_m"] == 0.18 and abs(om.inputs["Coat Weight"].default_value - 0.9) < 1e-6
               and abs(om.inputs["Coat Roughness"].default_value - 0.02) < 1e-6
-              and om_spec["inputs"]["Base Color"] == (0.002, 0.002, 0.003)
+              and om_spec["inputs"]["Base Color"] == (0.0015, 0.0015, 0.0021)
               and om_spec["emission"].get("cracks") is True
               and (om.inputs["Emission Strength"].is_linked or om.inputs["Emission Color"].is_linked))
         tiles = cal.get("tiles", {})
@@ -429,7 +464,21 @@ def blender_phase(out):
                                                             color="#193b8a", stagger=True)
         cmat = B.apply_decal(cup, dots, use_uv=True, roughness=0.12, name="Cup_Dots")
         check("B.apply_decal(use_uv=True) on a lathe cup", cmat["blenduh_decal_mapping"] == "UV")
-        gfx = [plate, screen, cup, *knobs]
+        badge_png = os.path.join(out, "graphics", "brand_logo.png")
+        os.makedirs(os.path.dirname(badge_png), exist_ok=True)
+        (B.decal_canvas(900, 300, bg=None)
+         .rounded_rect(0.03, 0.12, 0.26, 0.76, radius=0.12, fill="#ff6a1a")
+         .text(0.16, 0.5, "B", scale=9, align="center", valign="middle", color="#14161a")
+         .text(0.33, 0.5, "BLENDUH", scale=8, valign="middle", color="#eef0f3")
+         .save(badge_png))
+        badge = B.rounded_box("BrandBadge", size=(0.09, 0.03, 0.004), corner_radius=0.004, edge_bevel=0.0008)
+        B.place(badge, on="ground", world=(-0.02, -0.075))
+        B.material(badge, "anodized_aluminum", color="#22252b")
+        bmat = B.apply_decal(badge, image_path=badge_png, region=(-0.04, 0.04, -0.012, 0.012), name="Badge_Logo")
+        check("v3.0 B.apply_decal(image_path=...) brand badge: packed +Z logo, contain fit",
+              badge.data.materials[0] is bmat and bmat["blenduh_decal_side"] == "+Z"
+              and bpy.data.images[bmat["blenduh_decal_image"]].packed_file is not None)
+        gfx = [plate, screen, cup, badge, *knobs]
         B.backdrop("sweep", color="#1a1c20", subject=gfx)
         B.light_rig("softbox_product", subject=gfx)
         gcam = B.camera("GraphicsCamera", lens_mm=70.0)
@@ -448,7 +497,7 @@ def blender_phase(out):
         canvas_tile = np.concatenate([canvas_tile, np.full(canvas_tile.shape[:2] + (1,), 255, np.uint8)], axis=2)
         rtile = B.load_image_rgba_u8(g_render["path"])
         gsheet = B.compose_grid([rtile, canvas_tile], cols=2, tile_size=(rtile.shape[1], rtile.shape[0]),
-                                labels=["CYCLES: APPLY_DECAL FACEPLATE + OLED + UV DOT CUP",
+                                labels=["CYCLES: DECAL FACEPLATE + OLED + UV DOT CUP + LOGO BADGE",
                                         "DECAL_CANVAS SOURCE (1280x480)"],
                                 token=B.generate_view_token(), header="BLENDUH GRAPHICS 5.3.1")
         g_gfx = B.save_rgba_u8_png(gsheet, os.path.join(GALLERY, "verify_graphics.png"))
@@ -518,11 +567,110 @@ def blender_phase(out):
               and 0.10 < best[1] < 0.90, f"sky {elum[: int(Hh * 0.12)].mean():.3f} transitions {best[0]} "
               f"dark {best[1]:.2f}")
         etile = B.load_image_rgba_u8(e_render["path"])
-        esheet = B.compose_grid([etile], cols=1, labels=["DUSK: TREE_LINE + PINE_TREE + TERRAIN + SCATTER + MIST"],
+        esheet = B.compose_grid([etile], cols=1, labels=["DUSK: LACY TREE_LINE + PINE_TREE + TERRAIN + SCATTER + SOFT-EDGE MIST"],
                                 token=B.generate_view_token(), header="BLENDUH ENVIRONMENT 5.3.1")
         g_env = B.save_rgba_u8_png(esheet, os.path.join(GALLERY, "verify_environment.png"))
         check("gallery/verify_environment.png written", os.path.getsize(g_env) > 50000, g_env)
         summary["gallery"] = [g_review, g_uv, g_cal, g_gfx, g_env]
+
+        # ------------------------------------------------------------------ 8
+        print("== 8. v3.0 via flat B: import_asset / inspect_asset + light_rig('hdri')")
+        src_dir = os.path.join(out, "ingest_src")
+        os.makedirs(src_dir, exist_ok=True)
+        B.new_scene(engine="CYCLES", quality="draft")
+        body = B.rounded_box("SpkBody", size=(0.24, 0.12, 0.06), corner_radius=0.015, edge_bevel=0.004)
+        knob = B.chamfered_cylinder("SpkKnob", radius=0.02, depth=0.03, bevel_width=0.003)
+        knob.location = (0.06, 0.0, 0.06)
+        knob.parent = body
+        foot = B.rounded_box("SpkFoot", size=(0.2, 0.1, 0.01), corner_radius=0.004, edge_bevel=0.002)
+        foot.location = (0.0, 0.0, -0.01)
+        B.material([body, knob, foot], "painted_metal", color="#3a6b8c")
+        body.location = (1.5, -0.7, 0.25)  # off-origin and floating: import must re-centre and ground
+        foot.location = (1.5, -0.7, 0.24)
+        bpy.context.view_layer.update()
+        glb = os.path.join(src_dir, "speaker.glb")
+        obj_path = os.path.join(src_dir, "speaker.obj")
+        bpy.ops.export_scene.gltf(filepath=glb, export_format="GLB")
+        bpy.ops.wm.obj_export(filepath=obj_path)
+        check("v3.0 source assets exported (.glb, .obj)", os.path.getsize(glb) > 0 and os.path.getsize(obj_path) > 0)
+
+        B.new_scene(engine="CYCLES", quality="draft")
+        table = B.rounded_box("Table", size=(1.2, 0.7, 0.04), corner_radius=0.005, edge_bevel=0.002)
+        B.material(table, "walnut_wood")
+        table_top = float(B.evaluated_world_bounds(table)[1].z)
+        r = B.import_asset(glb, name="Speaker", target_size=0.3)
+        lo, hi = r["bounds"]
+        check("B.import_asset(.glb, target_size=0.3): wrapped roots, largest axis 0.3 m, grounded, XY-centred, HERO",
+              r["format"] == ".glb" and r["collection"] == "HERO" and abs(max(r["size"]) - 0.3) < 1e-4
+              and abs(lo[2]) < 1e-5 and abs((lo[0] + hi[0]) / 2) < 1e-5 and abs((lo[1] + hi[1]) / 2) < 1e-5
+              and r["root"].name == "Speaker" and r["triangles"] > 0 and r["audit"] is not None,
+              str({k: r[k] for k in ("size", "triangles", "materials", "wrapped")}))
+        root = r["root"]
+        root.location.z += table_top  # documented recipe for a multi-root (Empty) asset on a support
+        bpy.context.view_layer.update()
+        lo2, _hi2 = B.evaluated_world_bounds(r["meshes"])
+        check("multi-root asset: lifting the root by the support top lands it exactly on the table",
+              root.type == "EMPTY" and abs(lo2.z - table_top) < 1e-5, f"{lo2.z:.6f} vs {table_top:.6f}")
+        info = B.inspect_asset("Speaker")
+        check("B.inspect_asset(name): object tree, size, triangles, materials, UVs, audit",
+              info["mesh_count"] == 3 and abs(max(info["size"]) - 0.3) < 1e-4
+              and info["triangles"] == r["triangles"] and info["materials"] and info["audit"] is not None
+              and info["uv_layers"], str({k: info[k] for k in ("object_count", "mesh_count", "triangles")}))
+        r2 = B.import_asset(obj_path, target_size=0.25)
+        single = [m for m in r2["meshes"] if m.name.startswith("SpkBody")]
+        check("B.import_asset(.obj): every part lands in HERO, grounded, size 0.25 m",
+              r2["format"] == ".obj" and abs(max(r2["size"]) - 0.25) < 1e-4 and abs(r2["bounds"][0][2]) < 1e-5
+              and all(m.name in bpy.data.collections["HERO"].all_objects for m in r2["meshes"]) and single)
+        pres2 = B.place(single[0], on=table, world=(0.35, 0.0))
+        check("single-mesh imported part + B.place(on=table): rests exactly on the top",
+              abs(pres2["min"][2] - table_top) < 1e-5, str(pres2["min"]))
+        try:
+            B.import_asset(os.path.join(src_dir, "speaker.xyz"))
+            bad_fmt = ""
+        except ValueError as exc:
+            bad_fmt = str(exc)
+        check("B.import_asset: unsupported format -> ValueError listing B.SUPPORTED_FORMATS",
+              ".glb" in bad_fmt and ".blend" in bad_fmt and set(B.SUPPORTED_FORMATS) >= {
+                  ".glb", ".gltf", ".obj", ".fbx", ".usd", ".usdz", ".stl", ".ply", ".blend"}, bad_fmt[:160])
+
+        rig = B.light_rig("hdri", subject=r["meshes"])
+        sc = bpy.context.scene
+        check("B.light_rig('hdri'): packed procedural studio IBL, world kind hdri, 0 EV",
+              rig["world_kind"] == "hdri" and rig["hdri"]["source"] == "procedural:studio_soft"
+              and rig["hdri"]["packed"] and abs(sc.view_settings.exposure) < 1e-6
+              and M._world_info(sc)["kind"] == "hdri", str(rig["hdri"])[:200])
+        hdr_path = os.path.join(src_dir, "tiny_ibl.hdr")
+        hdr_img = bpy.data.images.new("TinyIBL", 64, 32, float_buffer=True)
+        px = np.ones((32, 64, 4), np.float32)
+        px[16:, :, :3] = (2.4, 2.1, 1.8)  # bright warm upper hemisphere (rows run bottom-to-top)
+        px[:16, :, :3] = 0.05
+        hdr_img.pixels.foreach_set(px.ravel())
+        hdr_img.filepath_raw = hdr_path
+        hdr_img.file_format = "HDR"
+        hdr_img.save()
+        bpy.data.images.remove(hdr_img)
+        rig2 = B.light_rig("hdri", subject=r["meshes"], path=hdr_path, strength=1.2, rotation_deg=90.0)
+        check("B.light_rig('hdri', path=.hdr, strength, rotation_deg): file loaded, no fallback",
+              rig2["hdri"]["error"] is None and os.path.basename(hdr_path) in str(rig2["hdri"]["source"])
+              and abs(rig2["hdri"]["rotation_deg"] - 90.0) < 1e-6, str(rig2["hdri"])[:200])
+        try:
+            B.light_rig("hdri", subject=r["meshes"], bogus=1)
+            bad_opt = False
+        except TypeError:
+            bad_opt = True
+        check("B.light_rig('hdri', bogus=1) -> TypeError (options are validated)", bad_opt)
+        lv = B.audit_lighting(subject=r["meshes"])
+        check("audit_lighting on the hdri rig: ok (documented LIGHT_WORLD_ONLY warn at most)",
+              lv["ok"] and {w["code"] for w in lv["warns"]} <= {"LIGHT_WORLD_ONLY"},
+              str([w["code"] for w in lv["warns"]]))
+        hcam = B.camera("IngestCam", lens_mm=85.0)
+        B.frame(hcam, r["meshes"] + [single[0]], azimuth_deg=30.0, elevation_deg=18.0, fill=0.7)
+        B.light_rig("hdri", subject=r["meshes"])
+        hr = B.render(os.path.join(out, "ingest", "hdri_render.png"), quality="draft", samples=16, analyze=False)
+        himg = B.load_image_rgba_u8(hr["path"])[..., :3].astype(np.float64) / 255.0
+        check("hdri-lit imported assets render (not blank, not clipped)",
+              0.05 < float(himg.mean()) < 0.85 and float(himg.std()) > 0.03,
+              f"mean {himg.mean():.3f} std {himg.std():.3f}")
 
         print("== warnings")
         bad = [f"{w.category.__name__}: {w.message}" for w in caught]
@@ -561,6 +709,35 @@ def cli_phase(out):
     missing = [v for v in REQUIRED_VERBS if not re.search(rf"(^|[ ,])B\.{v}(\(|  #| =|:|$)", txt, re.M)]
     check("api: rc 0, every required verb has a line", rc == 0 and not missing, f"{missing} {dt:.2f}s")
     check("api: no Blender spawned (fast)", dt < 5.0, f"{dt:.2f}s")
+
+    print("== A2. mcp: opt-in config / stdio server (plain python3, no Blender)")
+    p = subprocess.run([sys.executable, CLI, "mcp", "--print-config"], capture_output=True, text=True, timeout=60)
+    cfg = json.loads(p.stdout)
+    srv = cfg["mcpServers"]["blenduh"]
+    check("mcp --print-config: rc 0, copy-pasteable mcpServers JSON on stdout",
+          p.returncode == 0 and srv["args"][0].endswith("blenduh_mcp_server.py") and os.path.isfile(srv["args"][0])
+          and srv["env"]["BLENDUH_BRIDGE_PORT"] == "9876", p.stdout[:300])
+    check("mcp --print-config: Blender launch one-liner + `claude mcp add` on stderr",
+          "blenduh_mcp_bridge.py" in p.stderr and "-- serve --port 9876" in p.stderr and "claude mcp add" in p.stderr,
+          p.stderr[-300:])
+    p = subprocess.run([sys.executable, CLI, "mcp", "--port", "9911"], capture_output=True, text=True, timeout=60)
+    check("mcp (default = --print-config) --port 9911 forwarded",
+          p.returncode == 0 and json.loads(p.stdout)["mcpServers"]["blenduh"]["env"]["BLENDUH_BRIDGE_PORT"] == "9911")
+    init = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "it", "version": "0"}}})
+    tools_req = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    p = subprocess.run([sys.executable, CLI, "mcp", "--serve", "--port", "9"], input=init + "\n" + tools_req + "\n",
+                       capture_output=True, text=True, timeout=60)
+    msgs = [json.loads(l) for l in p.stdout.splitlines() if l.strip()]
+    names = {t["name"] for t in msgs[1]["result"]["tools"]} if len(msgs) > 1 else set()
+    check("mcp --serve: execs the stdio server (initialize + tools/list over stdin/stdout)",
+          p.returncode == 0 and msgs and msgs[0]["result"]["serverInfo"]["name"] == "blenduh"
+          and {"blenduh_ping", "blenduh_exec", "blenduh_review"} <= names, p.stdout[:300] + p.stderr[-200:])
+    rc, txt, _ = cli("mcp", "--print-config", "--serve")
+    check("mcp: --print-config and --serve are mutually exclusive (rc 2)", rc == 2 and "not allowed" in txt)
+    rc, txt, _ = cli("--help")
+    check("cli --help lists the opt-in mcp subcommand next to the headless ones",
+          rc == 0 and re.search(r"\{[\w,]*\bmcp\b[\w,]*\}", txt) is not None, txt[:200])
 
     print("== B. probe")
     rc, txt, _ = cli("probe", "--refresh")

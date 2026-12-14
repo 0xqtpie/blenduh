@@ -31,13 +31,14 @@
 | `clear_glass` | glass | none | 0.008–0.016 | architectural glazing: IOR 1.48, Transmission 1.0 (v2.0: no milky diffuse haze when backlit), **Thin Wall on by default** (`thin_wall=False` for solid glass), shadow rays pass via Light Path `Is Shadow Ray` → Transparent BSDF (`shadow_transparent=False` to disable), dispersion 0.35 @ Abbe 58.6 |
 | `frosted_glass` | glass | `frosted_glass` | 0.20–0.34 | sand-blast micro bump |
 | `emissive` | emissive | none | 0.14–0.24 | 3000 K, strength 2.5; override `temp_k=`, `strength=` |
-| `obsidian_magma` | emissive | `obsidian_magma` | 0.025–0.06 | jet-black glass (0.002, 0.002, 0.003), IOR 1.52, coat 0.9 @ 0.02; bold 0.16 m tectonic plates, wide 0.08 crimson → orange → amber fissures + sparse 25 % hairlines, amber top stop so AgX never clips cores white, strength 2.8 |
+| `obsidian_magma` | emissive | `obsidian_magma` | 0.04–0.09 | v3.0: jet-black #050507 glass (0.0015, 0.0015, 0.0021), IOR 1.52, coat 0.9 @ 0.02; 75–85 % unbroken glass split by sparse bold 0.18 m tectonic plates with crisp 0.05 fissures + 25 % hairlines, dark crimson → molten orange ramp calibrated to stay orange-red under AgX, strength 3.5 (`strength=` and `emission_strength=` are aliases) |
 
 ```python
 m = B.material(body, "anodized_aluminum", color="#2b2f36", wear=0.15, smudge=0.2)
 B.material([cap, foot], "brushed_steel", name="Steel", roughness=0.22)   # one shared material
 B.material(pane, "clear_glass", thin_wall=True)            # any Principled input as snake_case
 B.material(lamp, "emissive", temp_k=2700, strength=2.0)
+B.material(core, "obsidian_magma", strength=5.0)           # same as emission_strength=5.0; passing both raises
 B.material(slab, "concrete", scale_m=0.2, use_textures=False)   # inline breakup only
 B.audit_materials()        # MAT_MISSING / ILLEGAL_ALBEDO / MID_METALLIC / ZERO_THICK_GLASS; WARN FLAT_ROUGHNESS
 ```
@@ -53,6 +54,7 @@ B.audit_materials()        # MAT_MISSING / ILLEGAL_ALBEDO / MID_METALLIC / ZERO_
 `cv = B.decal_canvas(1280, 480, bg=None)` gives an anti-aliased sRGB RGBA canvas (normalized, y-down) with chainable `.text`, `.tick_ring`, `.waveform`, `.grid`, `.dot_grid`, `.rounded_rect`, `.circle`, `.line`, `.arc`.
 `B.apply_decal(obj, cv)` packs it and composites it over the existing material on the `+Z` face only (`plane="XZ"` → `-Y` front; stack several; reruns rebuild in place). Ink gets its own roughness / metallic 0.
 `emissive_strength=3.0` makes a glowing OLED/LCD display; `use_uv=True` wraps a REPEAT pattern through the UV map (lathe cups, vases).
+**Supplied logos and artwork:** `B.apply_decal(obj, image_path="/abs/logo.png", region=(-0.04, 0.04, -0.01, 0.02))` loads the file once, packs it, composites a transparent PNG by its straight alpha (no box) and, for image files, defaults to `fit="contain"` (aspect kept, centred in `region`, the local `(u_min, u_max, v_min, v_max)` box; `fit="stretch"` fills it). Each decal tags `obj["blenduh_decal_regions"]`, and `B.review` aims its DETAIL 100% panel at the largest on-camera decal: read the legend there, not in the HERO panel.
 
 ## 2. Physical bounds
 
@@ -97,7 +99,7 @@ Replaces the material's tree with a macro (0.3–2 m) + meso (identity) + micro 
 | `woven_fabric` | `scale_m=0.003`, `sheen_weight=0.8`, `secondary_color` | linen, cotton, upholstery |
 | `wet_surface` | `wetness=0.45`, `puddle_size_m=0.8`, `scale_m=0.008` | wet stone and asphalt: puddles roughness 0.03–0.05, dry 0.82–0.90, water coat IOR 1.33 |
 | `frosted_glass` | `roughness=0.32`, `ior=1.5`, `thin_wall=False`, `tint` | etched glass |
-| `obsidian_magma` | `crack_scale_m=0.16`, `crack_width=0.08`, `emission_strength=2.8`, `obsidian_roughness=(0.025, 0.06)`, `base_color=(0.002, 0.002, 0.003)`, `coat_weight=0.9` | jagged, branching lava fissures (2-layer fBm domain warp + hairlines) in black glass |
+| `obsidian_magma` | `crack_scale_m=0.18`, `crack_width=0.05`, `emission_strength=3.5` (alias `strength=`), `obsidian_roughness=(0.04, 0.09)`, `base_color=(0.0015, 0.0015, 0.0021)`, `coat_weight=0.9` | sparse, domain-warped tectonic fissures with a concave valley bump in mostly unbroken black glass |
 | `uv_dot_grid` | `coords="UV"`, `repeat_u=12`, `repeat_v=12`, `dot_radius=0.28`, `dot_color="#1d3f9b"`, `shape="dots"\|"stripes"\|"checker"` | dots and labels that must stay round |
 
 Object coordinates: Mapping Scale = 1 / feature size, so a 5 mm ring stays 5 mm on any unit-scale object. Apply scale first, because object space ignores it. Procedural 3D noise never tiles, so triplanar projection is unnecessary.

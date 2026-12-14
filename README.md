@@ -2,7 +2,7 @@
 
 A production-grade agent skill and Python toolkit for driving **Blender 5.x** headlessly (or live over localhost) from AI coding agents (Claude Code, Cursor, Codex, Gemini, and others) — turning rough box-primitive, flat-plastic Blender outputs into look-dev-verified studio deliverables.
 
-Built through **14 empirically verified Blender 5.3.1 research tracks**, **8 custom Blender Python tools** behind one ergonomic `import blenduh as B` API, **1,250 live headless Blender 5.3.1 checks** (zero deprecation warnings), and a multi-arm **blind A/B + iteration-ablation + cross-model benchmark**.
+Built through **14 empirically verified Blender 5.3.1 research tracks**, **9 custom Blender Python tools** behind one ergonomic `import blenduh as B` API, **2,090 live headless Blender 5.3.1 checks** (zero deprecation warnings), and a multi-arm **blind A/B + iteration-ablation + cross-model benchmark**.
 
 ---
 
@@ -117,20 +117,21 @@ python3 skills/blender-production/tools/blender_cli.py accept out/pass1 <TOKEN> 
 
 - **Cursor:** Copy [adapters/cursor/blender-production.mdc](adapters/cursor/blender-production.mdc) into `.cursor/rules/`.
 - **Other Agents:** Copy [adapters/universal-system-prompt.md](adapters/universal-system-prompt.md) or load [skills/blender-production/SKILL.md](skills/blender-production/SKILL.md).
-- **Optional Live Blender GUI Bridge:** Start `skills/blender-production/tools/blenduh_mcp_bridge.py` inside a live Blender session to send `exec` / `scene_info` / `viewport_render` requests over `127.0.0.1` TCP without restarting Blender.
+- **Optional Live Blender GUI Bridge + MCP server:** Start `skills/blender-production/tools/blenduh_mcp_bridge.py` inside a live Blender session to send `exec` / `scene_info` / `viewport_render` requests over `127.0.0.1` TCP without restarting Blender. `python3 skills/blender-production/tools/blender_cli.py mcp --print-config` prints a copy-pasteable config for the zero-dependency stdio MCP server (`blenduh_mcp_server.py`) plus the Blender launch one-liner; `mcp --serve` runs it. Headless work never touches it.
 
 ---
 
-## The 8 Custom Blender Tools (`skills/blender-production/tools/blenduh/`)
+## The 9 Custom Blender Tools (`skills/blender-production/tools/blenduh/`)
 
 1. **[geometry.py](skills/blender-production/tools/blenduh/geometry.py)** — Smooth beveled/rounded boxes, knurled cylinders, Catmull-Rom arc-length lathes & lofts (uniform-scale banded UVs), Bishop-frame pipes, organic voxel fusion, manifold-safe booleans, relational `place(on=, at=, world=)`, arrays, embossed text, and evaluated-mesh `audit_geometry()`.
 2. **[textures.py](skills/blender-production/tools/blenduh/textures.py)** — 11 metre-scaled multi-scale procedural PBR patterns (`brushed_metal`, `anodized_grain`, `ceramic_glaze`, `weathered_stone`, `concrete`, `wood_grain`, `woven_fabric`, `wet_surface`, `frosted_glass`, domain-warped `obsidian_magma`, `uv_dot_grid`), Cycles+EEVEE edge wear, and clean metallic `wear`/`smudge`/`dust` layers.
-3. **[materials.py](skills/blender-production/tools/blenduh/materials.py)** — 21 calibrated OpenPBR presets (Rec.709 `F0`/`F82`, `clear_glass` Transmission `1.0`), 7 subject-bounds-scaled lighting rigs with soft-gradient specular cards & `preserve_exposure`, backdrops/sweeps, zero-warning Blender 5.3 `compositor_effects` post stack, calibration sheet, and `audit_materials()` / `audit_lighting()`.
+3. **[materials.py](skills/blender-production/tools/blenduh/materials.py)** — 21 calibrated OpenPBR presets (Rec.709 `F0`/`F82`, `clear_glass` Transmission `1.0`), 8 subject-bounds-scaled lighting rigs (incl. graded `blue_hour` and image-based `hdri` with a packed procedural studio fallback) with soft-gradient specular cards & `preserve_exposure`, backdrops/sweeps, zero-warning Blender 5.3 `compositor_effects` post stack, calibration sheet, and `audit_materials()` / `audit_lighting()`.
 4. **[uv_inspect.py](skills/blender-production/tools/blenduh/uv_inspect.py)** — Vectorized 3×2 Jacobian area-weighted conformal/area stretch metrics, flipped/zero-area detection, numpy-rasterized overlap & packing efficiency, SLIM `MINIMUM_STRETCH` unwrap, pure-numpy 2D layout PNG, and side-by-side `COLOR_GRID` + stretch heatmap renders.
-5. **[camera.py](skills/blender-production/tools/blenduh/camera.py)** — Aspect-exact `view_frame()` framing solver with 2-point vertical tilt-shift, safe thin-lens DOF, spherical camera arcs, unified `render()` / `review()` / `deliver(samples=)` pipeline, hero-mask image QA, and volume-aware clay renders.
+5. **[camera.py](skills/blender-production/tools/blenduh/camera.py)** — Aspect-exact `view_frame()` framing solver with 2-point vertical tilt-shift, safe thin-lens DOF, spherical camera arcs, unified `render()` / `review()` / `deliver(samples=)` pipeline with a decal-aware DETAIL 100% crop (`detail_target=`), hero-mask image QA (`IMG_HERO_SMALL`), and volume-aware clay renders.
 6. **[motion.py](skills/blender-production/tools/blenduh/motion.py)** — Pivots & matrix-preserving parenting, Blender 5.3 slotted-action keyframing (`key`, `key_with_overshoot`, `stagger_keys`), zero-pop pre-bent IK armature chains (`arm.collections`), MAD-robust motion pop/linearity QA, joint-integrity checks, world-space BVH ground/clipping checks, sparkline filmstrips, and Cycles-default H.264 MP4 export (`render_mp4(engine="AUTO", samples=)`).
-7. **[graphics.py](skills/blender-production/tools/blenduh/graphics.py)** — Zero-dependency pure-numpy anti-aliased 2D canvas (`decal_canvas`: text, rounded rects, dial tick rings, OLED waveforms, speaker/LED grids, lines) + object-space face-masked `apply_decal()` that works cleanly without unwrapping.
-8. **[environment.py](skills/blender-production/tools/blenduh/environment.py)** — Organic tapered evergreens (`pine_tree`), seeded silhouette tree lines (`tree_line`), multi-octave displaced ground/basalt slabs (`terrain_patch`), Geometry Nodes Poisson instancing (`scatter`), and auto-tagged height-falloff ground haze (`mist_volume`).
+7. **[graphics.py](skills/blender-production/tools/blenduh/graphics.py)** — Zero-dependency pure-numpy anti-aliased 2D canvas (`decal_canvas`: text, rounded rects, dial tick rings, OLED waveforms, speaker/LED grids, lines) + object-space face-masked `apply_decal()` that works cleanly without unwrapping, and prints external logos (`image_path=`, `region=`, aspect-kept `fit`).
+8. **[environment.py](skills/blender-production/tools/blenduh/environment.py)** — Lacy photographic conifers with sky gaps (`pine_tree(openness=, bare_trunk=)`), seeded silhouette tree lines (`tree_line`), multi-octave displaced ground/basalt slabs (`terrain_patch`), Geometry Nodes Poisson instancing (`scatter`), and auto-tagged height-falloff ground haze with ellipsoidal soft edges (`mist_volume(edge_softness=)`).
+9. **[ingest.py](skills/blender-production/tools/blenduh/ingest.py)** — Real-world asset staging (`import_asset`: `.glb`/`.gltf`/`.obj`/`.fbx`/`.usd*`/`.stl`/`.ply`/`.blend` → `HERO`, hierarchy-preserving, scaled to `target_size`, grounded, audited) and `inspect_asset()` summaries.
 
 ---
 
@@ -139,18 +140,19 @@ python3 skills/blender-production/tools/blender_cli.py accept out/pass1 <TOKEN> 
 ```text
 blenduh/
 ├── skills/blender-production/
-│   ├── SKILL.md                     # Crisp 175-line entry point, clay-first loop, 10 rules, 5.x traps
+│   ├── SKILL.md                     # Crisp 178-line entry point, clay-first loop, 10 rules, 5.x traps
 │   ├── references/                  # 7 focused TL;DR-first guides compiled from 14 research tracks
 │   ├── tools/
-│   │   ├── blender_cli.py           # Stdlib CLI: probe, run (--open), review, deliver, accept, audit, api
+│   │   ├── blender_cli.py           # Stdlib CLI: probe, run (--open), review, deliver, accept, audit, api, mcp
 │   │   ├── blenduh_mcp_bridge.py    # Optional localhost TCP bridge for live interactive Blender sessions
-│   │   └── blenduh/                 # _compat.py + 8 custom Blender tools
+│   │   ├── blenduh_mcp_server.py    # Opt-in zero-dependency stdio MCP server in front of the bridge
+│   │   └── blenduh/                 # _compat.py + 9 custom Blender tools
 │   └── templates/                   # Generic starters: studio_hero.py (--stage geo|lookdev), exterior_arch.py
 ├── .claude-plugin/                  # Claude Code plugin manifest, 512px icon + review Stop hook
 ├── adapters/                        # Auto-generated Cursor & universal adapters
 ├── scripts/generate_adapters.py     # Syncs adapters & checks SKILL.md against live toolkit
 ├── research/                        # 14 empirically verified Blender 5.3.1 research reports + design blueprint
-├── tests/                           # 11 live Blender 5.3.1 test suites (1,250 checks, 0 warnings)
+├── tests/                           # 14 live Blender 5.3.1 test suites (2,090 checks, 0 warnings)
 ├── evals/                           # Frozen 5-challenge harness, independent metrics v1.1.0 & RESULTS.md
 └── gallery/                         # Verified tool outputs & side-by-side v2.0 eval comparisons
 ```

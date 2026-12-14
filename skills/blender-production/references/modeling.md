@@ -67,6 +67,21 @@ B.place(label, on=body, at=(-0.05, -0.03))
 
 **Hard-surface stack facts (5.3.1).** Bevel + WeightedNormal(`FACE_AREA`, `keep_sharp=True`, `use_face_influence=True`) with `face_strength_mode='FSTR_AFFECTED'` takes flat-face normal drift from 28.9° to 0.0°. Boolean solvers are `'EXACT' | 'FLOAT' | 'MANIFOLD'`; `'FAST'` is gone. `MANIFOLD` on an open shell returns an empty mesh. Put `Weld(merge_threshold=1e-4)` before Bevel after booleans, or one sliver clamps the whole bevel to 0. Subsurf creases: 0.65–0.85, never 1.0 on hero edges.
 
+**Imported assets (`B.import_asset`, `B.inspect_asset`).** When the user supplies a model, stage it instead of rebuilding it:
+
+```python
+r = B.import_asset("/abs/chair.glb", name="Chair", target_size=0.92)   # largest axis -> 0.92 m, XY-centred, min z = 0
+print(r["size"], r["triangles"], r["materials"], r["uv_layers"], r["audit"]["fails"])
+B.place(r["root"], on=table, at=(0.1, 0.0))                             # single-mesh root: place it like any builder part
+info = B.inspect_asset("Chair")                                          # object, list, collection or name (default HERO)
+```
+
+- `B.SUPPORTED_FORMATS`: `.glb` `.gltf` `.obj` `.stl` `.ply` `.usd` `.usda` `.usdc` `.usdz` `.fbx` `.blend` (a `.blend` appends its `HERO` collection if present, else every geometry object). Anything else raises with the list.
+- Everything lands in `collection` (default `HERO`); hierarchies are kept and only the top-level roots move. `name=` renames a single root or wraps several in one parent empty, so `r["root"]` is the thing to move. `B.place` measures that one object, so use it on a single-mesh root; when `r["root"]` is an Empty over several parts, the asset is already grounded at z = 0, so lift the root by the support instead: `r["root"].location.z += B.evaluated_world_bounds(table)[1].z`. Childless helper empties (USD `_materials` scopes) are pruned.
+- `target_size` is the real-world size in metres of the largest evaluated axis: downloaded assets arrive in centimetres, inches or arbitrary units, so always set it. `apply_scale=True` bakes the scale into mesh data when no shared mesh or armature makes that unsafe (`r["scale_skipped"]` says why it did not).
+- `audit=True` (default) runs `audit_geometry` on the meshes. Read it before look-dev: imported meshes often fail `GEO_*` on open shells, zero-thickness glass or missing bevels. Fix with `B.add_edge_bevel_and_weighted_normals(obj)` and a solidify where needed, then re-shade with `B.material` presets; keep the asset's own textures only when they carry real detail.
+- Print a supplied logo or label onto a part with `B.apply_decal(part, image_path="/abs/logo.png", region=(u0, u1, v0, v1))` (see `materials.md`); `B.review` crops DETAIL 100% onto it.
+
 ## 4. Geometry Nodes 5.3.1
 
 ```python

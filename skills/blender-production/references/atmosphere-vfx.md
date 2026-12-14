@@ -28,6 +28,8 @@ dom.data.materials.append(m); dom.hide_select = True            # not in HERO: a
   Pair it with `B.terrain_patch` (flat inside `flat_radius`), `B.tree_line` / `B.pine_tree` (organic pines with sky gaps, not cones) and `B.scatter(name, terrain, [rocks], avoid=hero)` (GN Poisson, sources hidden) so exteriors never sit on a stark flat horizon.
   All are idempotent by name and deterministic per `seed`. Volume objects are tagged `blenduh_volume` so `render(clay=True)` hides them.
   Keep mist density 0.03–0.05 per metre over a 2–3 m tall slab; the sun and sky must still read through it.
+  **Soft edges:** density fades to exactly 0 inside an ellipsoidal mask before any of the six walls, so a box edge never shows, even backlit against black. `edge_softness=0.45` (0–0.95) sets how far in the fade starts: 0.2 for a mist bank that fills a valley wall to wall, 0.6–0.8 for a drifting patch with no visible bounds.
+  **Lacy pines:** `B.pine_tree(name, height=8.5, openness=0.45, bare_trunk=0.22)` builds separated whorls of drooping boughs with sky gaps between them and a bare lower trunk. `openness` runs from 0 (dense, near-black silhouette) to 1 (airy, see-through crown); `bare_trunk` is the bare fraction of the height (0.05–0.6, seeded 0.18–0.25 by default). `B.tree_line(..., openness=0.45)` jitters it ±0.12 per tree. Backlit dusk tree lines read best at 0.4–0.6; at 0.2 they merge into one dark wall.
 - **Exponential height fog:** `Geometry.Position` → Separate Z → divide by −H (falloff height 2–10 m) → Exponent → × base density → Density. Clip the domain top at 4–5 H. `Position` keeps the fog fixed in the world; use `Texture Coordinate.Object` to make it travel with the domain.
 - Phase functions: `ShaderNodeVolumeScatter.phase` ∈ `HENYEY_GREENSTEIN` (fog, shafts, smoke), `FOURNIER_FORAND` (seawater), `DRAINE`, `RAYLEIGH` (clear-air blue), `MIE` (droplets, `Diameter` µm). Principled Volume is always HG.
 
@@ -91,10 +93,10 @@ Wet-read cues, in order of impact:
 
 ## 5. Glow, lava and embers under AgX
 
-- Start from `B.material(core, "obsidian_magma")` (strength 2.8):
-  - jet-black ultra-glossy obsidian plates (albedo 0.002, roughness 0.025–0.06, IOR 1.52, coat 0.9 @ 0.02) with a faint conchoidal bump;
-  - bold Voronoi `DISTANCE_TO_EDGE` fissures (width 0.08) on a 2-layer fBm domain warp (detail 6, roughness 0.65): jagged, branching tectonic cracks plus sparse 25 %-strength hairlines on a `cs/2.2` lattice, never soccer-ball cells or busy marbling;
-  - deep crimson (0.85, 0.02, 0) → molten orange (1.0, 0.22, 0.01) → hot amber (1.0, 0.48, 0.04) ramp (amber top stop (1.0, 0.42, 0.03), so AgX never rolls cores to white), emission scaled by crack heat. `crack_scale_m` = plate size (default 0.16 m).
+- Start from `B.material(core, "obsidian_magma")` (strength 3.5; `strength=` is an alias of `emission_strength=`):
+  - jet-black #050507 obsidian (albedo 0.0015, roughness 0.04–0.09, IOR 1.52, coat 0.9 @ 0.02): 75–85 % of the surface stays unbroken glass;
+  - sparse, bold Voronoi `DISTANCE_TO_EDGE` fissures (width 0.05) on a domain warp, recessed in a concave valley bump with no coat inside the cracks, plus 25 %-strength hairlines: never soccer-ball cells, webby veins or busy marbling;
+  - dark crimson → deep crimson-red → molten orange ramp whose hottest core peaks at linear R ≈ 1.6 at strength 3.5 (above R ≈ 1.8 AgX rolls it to pale salmon / white). `crack_scale_m` = plate size (default 0.18 m).
 - **Keep the orange-red:** AgX desaturates highlights toward white as they approach its ceiling.
   - Hold effective emission at roughly 2–6 on the cracks. Keep the hue from the ramp or Blackbody 1200–1600 K; above ~2000 K reads yellow-white.
   - Check the `B.render(...)` stats: clipped under 3% and `IMG_SATURATED_HIGHLIGHTS` absent.

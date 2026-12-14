@@ -11,6 +11,7 @@ Runs with any plain ``python3`` (no bpy / numpy needed). Blender is found via ``
   accept  OUT_DIR TOKEN --defects "1. ...; 2. ...; 3. ..."
   audit   scene.blend --out DIR [--quality draft]
   api     [--live]                           one-line-per-verb cheat sheet
+  mcp     [--print-config | --serve] [--port N]   opt-in MCP server for a live Blender GUI session
 
 Every Blender call uses ``--background --factory-startup --python-exit-code 3`` with
 ``tools/`` on ``sys.path``. Startup / render-progress spam is filtered; ``BLENDUH`` verdict
@@ -33,6 +34,7 @@ import tempfile
 
 TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
 PKG_DIR = os.path.join(TOOLS_DIR, "blenduh")
+MCP_SERVER = os.path.join(TOOLS_DIR, "blenduh_mcp_server.py")
 MAC_BLENDER = "/Applications/Blender.app/Contents/MacOS/blender"
 PYTHON_EXIT_CODE = 3
 EXIT_VERDICT_FAIL = 2
@@ -534,6 +536,16 @@ def cmd_api(args) -> int:
     return 0
 
 
+def cmd_mcp(args) -> int:
+    """Opt-in front end for ``blenduh_mcp_server.py``; headless commands never touch it."""
+    extra = ["--port", str(args.port)] if args.port is not None else []
+    extra += ["--host", args.host] if args.host else []
+    if args.serve:  # replace this process: stdin / stdout become the MCP stdio transport
+        sys.stdout.flush()
+        os.execv(sys.executable, [sys.executable, MCP_SERVER, *extra])
+    return subprocess.run([sys.executable, MCP_SERVER, "--print-config", *extra]).returncode
+
+
 # ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
@@ -604,6 +616,15 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("api", help="print the one-line-per-verb blenduh cheat sheet")
     s.add_argument("--live", action="store_true", help="import blenduh inside Blender instead of parsing source")
     s.set_defaults(fn=cmd_api)
+
+    s = sub.add_parser("mcp", help="opt-in MCP server for a live Blender session (config or stdio serve)")
+    mode = s.add_mutually_exclusive_group()
+    mode.add_argument("--print-config", action="store_true",
+                      help="print the MCP client JSON + Blender launch one-liner (default)")
+    mode.add_argument("--serve", action="store_true", help="exec the stdio MCP server in this process")
+    s.add_argument("--port", type=_positive_int, default=None, help="bridge port (default $BLENDUH_BRIDGE_PORT or 9876)")
+    s.add_argument("--host", default=None, help="bridge host (default 127.0.0.1)")
+    s.set_defaults(fn=cmd_mcp)
     return p
 
 

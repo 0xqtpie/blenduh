@@ -51,7 +51,8 @@ After **every** review, in this order:
 `B.*` buys a clean foundation, framing and audits in a few lines. Spend the time it saves on what is specific to *this* subject: a scene made only of stock calls passes every audit and still loses to one with a point of view. A preset is a starting value. When the pixels disagree with the prompt (black glass rendering grey, milky glazing), override it: `color=`, `roughness=`, or your own nodes via `B.get_bsdf` and `B.set_bsdf_input`.
 
 - **Author the hero's story.** In Stage 2, list five things a photograph of the real subject would show that no stock call makes, then build them with `bpy`, bmesh and your own node trees: a display bezel and what is on the screen, printed legends, speaker grille, ports, fasteners, seams. Architecture gets a furnished, lit interior behind clear glass. Mist and smoke get noise-driven density, never a uniform box (`B.mist_volume`). Exteriors get rolling ground, a layered tree line and scattered ground cover (`B.terrain_patch`, `B.tree_line`, `B.scatter`), never a bare plane.
-- **Graphics are decals, not geometry or hand-painted arrays** (Blender's Python has no PIL). Draw legends, tick rings, waveforms and screen content on `B.decal_canvas()`: anti-aliased, chainable, normalized 0–1 coordinates with y down (`cv.text(0.5, 0.2, "CUTOFF", align="center")`). `B.apply_decal(obj, cv)` prints it over the part's existing material in object space, masked to one facing side (`plane='XY'` is the `+Z` top, `'XZ'` the `-Y` front), so builder UV atlases never scatter it; a different `name=` stacks another decal. `emissive_strength=2`–`6` makes it a glowing OLED / LCD on dark glass; `use_uv=True` wraps a pattern through the UV map (lathed cups). Light ink on a dark ground. Read every legend in `hero.png` at 100%.
+- **Shape every preset to the prompt's mood; never stamp a house look.** Rigs and presets are starting values: swing a key light whose glare off glossy tops lands in the lens, keep dusk skies from oversaturating (`blue_hour` takes `saturation=` / `horizon_warmth=`), and check `DETAIL 100%` for type a knob, rim or glare hides.
+- **Graphics are decals, not geometry or hand-painted arrays** (Blender's Python has no PIL). Draw legends, tick rings, waveforms and screen content on `B.decal_canvas()`: anti-aliased, chainable, normalized 0–1 coordinates with y down (`cv.text(0.5, 0.2, "CUTOFF", align="center")`). `B.apply_decal(obj, cv)` prints it over the part's existing material in object space, masked to one facing side (`plane='XY'` is the `+Z` top, `'XZ'` the `-Y` front), so builder UV atlases never scatter it; a different `name=` stacks another decal. A supplied logo prints the same way: `B.apply_decal(obj, image_path="logo.png", region=(u0, u1, v0, v1))` keeps its aspect and alpha. `B.review` aims DETAIL 100% at the largest on-camera decal (or `detail_target=`). `emissive_strength=2`–`6` makes it a glowing OLED / LCD on dark glass; `use_uv=True` wraps a pattern through the UV map (lathed cups). Light ink on a dark ground. Read every legend in `hero.png` at 100%.
 
 ## CLI
 
@@ -63,9 +64,10 @@ cli deliver scene.blend --out DIR [--quality final] [--samples N] [--mp4] [--no-
 cli accept  OUT_DIR TOKEN --defects "1. ...; 2. ...; 3. ..."      # token mismatch = exit 1
 cli audit   scene.blend --out DIR [--quality draft]                # any .blend, even a foreign one
 cli api     [--live]                                               # full live verb sheet
+cli mcp     [--print-config | --serve]                             # opt-in MCP config + Blender launch line
 ```
 
-`cli run` exits 3 on a Python exception. Script arguments go after `--`. Only when the user asks to inspect or edit an already-open Blender GUI session: `tools/blenduh_mcp_bridge.py` is an optional live bridge (its docstring lists the commands).
+`cli run` exits 3 on a Python exception. Script arguments go after `--`. Only when the user asks to drive an already-open Blender GUI session: `cli mcp --print-config` prints the opt-in MCP server config and the Blender launch one-liner (headless work never needs it).
 
 ## Verbs (`import blenduh as B`)
 
@@ -88,14 +90,15 @@ B.emboss_text(name, text, size=0.01, extrude=0.0004)
 B.array(obj, count=4, step=(0.1, 0.0, 0.0), radial_axis=None, radial_radius=0.0)
 B.place(obj, on=None, align='center', at=None, gap=0.0, against=None, world=None)  # on='ground' | object; at=(dx, dy) offset; world=(x, y) absolute XY
 B.add_edge_bevel_and_weighted_normals(obj, width=0.005, segments=3)          # for your own meshes
-# look
+B.import_asset(path, target_size=None, ground=True, collection='HERO')       # .glb .obj .fbx .usd .stl .blend: grounded, scaled, audited
+B.inspect_asset(target=None)                                                 # size, triangles, materials, UVs, audit of a staged asset
+# look, light, camera
 B.material(target, preset, color=None, roughness=None, wear=0.0, smudge=0.0, dust=0.0, scale_m=None)
-B.light_rig(preset, subject=None, key_azimuth=40.0, key_fill_stops=2.0, exposure_offset=0.0, preserve_exposure=False)
+B.light_rig(preset, subject=None, key_azimuth=40.0, key_fill_stops=2.0, exposure_offset=0.0, preserve_exposure=False)  # 'hdri': path=, strength=, rotation_deg=
 B.backdrop(kind='sweep', size=None, subject=None, material_preset=None)      # + color='#14161a'
 B.compositor_post(bloom=0.1, vignette=0.12, contrast=0.0, warm_highlights=False)
-# camera
 B.camera(name='HeroCamera', lens_mm=85.0, fstop=None, architectural_shift=False)
-B.frame(cam, targets=None, azimuth_deg=35.0, elevation_deg=20.0, fill_ratio=0.72, rule_of_thirds=(0.0, 0.0), eye_height=None)
+B.frame(cam, targets=None, azimuth_deg=35.0, elevation_deg=20.0, fill_ratio=0.72, rule_of_thirds=(0.0, 0.0), eye_height=None)  # fill= alias
 B.animate_camera(cam, target=None, keys=None, orbit_sweep_deg=45.0, frame_start=1, frame_end=120)
 # motion
 B.set_pivot(obj, world_pos)
@@ -111,25 +114,25 @@ B.render_motion_filmstrip(scene, output_path, num_frames=8, quality='draft')
 B.render_mp4(scene, output_path, quality='review', engine='AUTO', samples=None)  # AUTO = the scene's own engine
 # graphics: legends, labels, panel art, screens
 B.decal_canvas(width=1024, height=512, bg=(0, 0, 0, 0))  # .rect .rounded_rect .circle .line .tick_ring .waveform .grid .dot_grid .text .save
-B.apply_decal(obj, canvas_or_path, plane='XY', side=None, use_uv=False, emissive_strength=0.0)
+B.apply_decal(obj, canvas_or_path=None, plane='XY', side=None, use_uv=False, emissive_strength=0.0, image_path=None, region=None)
 # environment: seeded set dressing in the SET collection
-B.pine_tree(name, height=7.0, seed=42, detail='medium')
+B.pine_tree(name, height=7.0, seed=42, detail='medium', openness=0.45)     # 0 dense .. 1 lacy
 B.tree_line(name, count=8, arc_radius=24.0, arc_span_deg=110.0, seed=42)     # + ground=terrain
 B.terrain_patch(name, size=(40.0, 40.0), relief=0.8, flat_radius=8.0)        # exactly z = 0 inside flat_radius
 B.scatter(name, surface, assets, density=2.0, min_distance=0.4, max_slope_deg=30.0, avoid=None)  # avoid=[objects] keeps them clear
-B.mist_volume(name, size=(24.0, 24.0, 2.2), density=0.035, height_falloff=1.2, exclude_box=None)  # exclude_box = world box kept clear (interiors)
+B.mist_volume(name, size=(24.0, 24.0, 2.2), density=0.035, height_falloff=1.2, exclude_box=None, edge_softness=0.45)  # soft walls; exclude_box kept clear
 # UV: only matters for UV-driven patterns (uv_dot_grid), UV-mapped images and export
 B.analyze_uvs(obj)
 B.smart_unwrap_and_pack(obj, method='MINIMUM_STRETCH')
 B.render_uv_diagnostic(obj, output_path)
 # gates: UV FAILs fire only on hero meshes whose materials sample UVs, or tagged obj["blenduh_require_uv"] = True; include_uv=True audits all
-B.review(out_dir, targets=None, clay=False, quality='review', include_uv=False, include_motion=False, allow_edge_touch=False)
+B.review(out_dir, targets=None, clay=False, quality='review', include_uv=False, include_motion=False, allow_edge_touch=False, detail_target=None)
 B.deliver(out_dir, targets=None, quality='final', save_blend=True, allow_edge_touch=False, render_mp4=False, include_uv=False, samples=None, resolution=None)
 ```
 
 - **Materials** (`B.MATERIAL_PRESETS`): `anodized_aluminum` `brushed_steel` `aged_brass` `brushed_copper` `mirror_chrome` `painted_metal` `glazed_ceramic` `matte_plaster` `concrete` `weathered_stone` `walnut_wood` `linen_fabric` `plastic_matte` `plastic_gloss` `rubber_matte` `rubber_translucent` `obsidian_gloss` `clear_glass` `frosted_glass` `emissive` `obsidian_magma`
 - **Patterns** (`pattern=` on `B.material`): `brushed_metal` `anodized_grain` `ceramic_glaze` `weathered_stone` `concrete` `wood_grain` `woven_fabric` `wet_surface` `frosted_glass` `obsidian_magma` `uv_dot_grid`
-- **Light rigs**: `softbox_product` `dramatic_rim` `window_light` `daylight_arch` `golden_hour` `blue_hour` `night_practical`
+- **Light rigs**: `softbox_product` `dramatic_rim` `window_light` `daylight_arch` `golden_hour` `blue_hour` `night_practical` `hdri` (`B.light_rig("hdri", path="/abs/venue.exr")`; no path = packed studio fallback)
 - **Backdrops**: `sweep` `table` `terrace` `ground` · **Camera presets** (`B.CAMERA_PRESETS`): `PRODUCT_HERO` `ARCHITECTURAL` `CINEMA_ESTABLISHING` `PORTRAIT_HERO` `MACRO_DETAIL` `STANDARD_50MM`
 - **Verdict codes**: `GEO_*` form and grounding · `MAT_*` materials · `LIGHT_*` rig · `IMG_*` exposure and framing · `UV_*` · `MOT_*` motion. A typo in a preset or socket name raises and lists the valid names.
 
@@ -140,9 +143,9 @@ are debugging a 5.x crash or a visual defect you cannot explain, also read `refe
 
 | Task | Read | Light rig | Lens |
 |---|---|---|---|
-| Product or hard-surface hero, organic forms, UVs | `references/modeling.md` | `softbox_product`, `dramatic_rim` | 85–100 mm |
+| Product or hard-surface hero, organic forms, UVs, imported assets | `references/modeling.md` | `softbox_product`, `dramatic_rim` | 85–100 mm |
 | Surfaces look plastic, flat or wrongly scaled; glass, wear, labels, decals, screens | `references/materials.md` | `softbox_product` | 85–105 mm |
-| Mood, exposure, flat or blown-out light, skies, interiors | `references/lighting.md` | `window_light`, `golden_hour`, `blue_hour`, `night_practical` | as the subject needs |
+| Mood, exposure, flat or blown-out light, skies, interiors, HDRIs | `references/lighting.md` | `window_light`, `golden_hour`, `blue_hour`, `night_practical`, `hdri` | as the subject needs |
 | Architecture, framing, depth of field, noise, compositor, colour | `references/camera-render.md` | `daylight_arch`, `golden_hour`, `blue_hour` | 24–35 mm + `architectural_shift=True` |
 | Animation, rigs, mechanical or character motion | `references/animation-rigging.md` | `softbox_product` | 50 mm, wide enough for the whole move |
 | Mist, god rays, water, embers, smoke, glow, physics; trees, terrain, scatter | `references/atmosphere-vfx.md` | `dramatic_rim`, `night_practical` | 50–85 mm |

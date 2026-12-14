@@ -19,6 +19,7 @@ Pure stdlib. ``--check`` shells out to ``blender_cli.py api`` / ``--help``; no B
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import os
 import re
@@ -33,9 +34,13 @@ CLI = os.path.join(SKILL_DIR, "tools", "blender_cli.py")
 REFERENCES = ("modeling", "materials", "lighting", "camera-render", "animation-rigging",
               "atmosphere-vfx", "api-5x")
 MIN_LINES, MAX_LINES = 140, 185
-# Verbs the `## Verbs` block must document: v2.0 tools 7-8 and the widened placement / delivery calls.
+# Verbs the `## Verbs` block must document: v2.0 tools 7-8, v3.0 tool 9 (ingest) and the widened
+# placement / delivery calls.
 REQUIRED_VERBS = ("decal_canvas", "apply_decal", "pine_tree", "tree_line", "terrain_patch", "scatter",
-                  "mist_volume", "render_mp4", "place", "light_rig", "deliver")
+                  "mist_volume", "render_mp4", "place", "light_rig", "deliver", "import_asset",
+                  "inspect_asset")
+# Every name in a SKILL.md preset bullet must equal the toolkit tuple it documents (no stale or missing name).
+SYNCED_LISTS = {"Light rigs": ("materials.py", "LIGHT_RIG_PRESETS")}
 
 NO_HOOK_NOTE = (
     "> This host has no Stop hook. Nothing will stop you from ending the turn on an unviewed\n"
@@ -133,6 +138,41 @@ def fenced(body: str, heading: str) -> list[str]:
     return m.group(1).splitlines() if m else []
 
 
+def source_tuple(fname: str, name: str) -> tuple:
+    """Literal value of the module-level ``name = (...)`` in ``tools/blenduh/<fname>``."""
+    path = os.path.join(SKILL_DIR, "tools", "blenduh", fname)
+    with open(path, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read(), filename=path)
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
+            return tuple(ast.literal_eval(node.value))
+    sys.exit(f"generate_adapters: {name} not found in {fname}")
+
+
+def check_reference_calls(live: dict) -> list[str]:
+    """Every ``B.verb(kw=...)`` in references/*.md must use keywords the live signature has."""
+    problems = []
+    for ref in REFERENCES:
+        path = os.path.join(SKILL_DIR, "references", f"{ref}.md")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        for m in re.finditer(r"\bB\.(\w+)\(", text):
+            verb = m.group(1)
+            if verb not in live or any(a.startswith("**") for a in live[verb]):
+                continue
+            depth, j = 1, m.end()
+            while j < len(text) and depth:
+                depth += {"(": 1, ")": -1}.get(text[j], 0)
+                j += 1
+            names = {a.split("=")[0].strip("* ") for a in live[verb]}
+            for arg in split_args(text[m.end():j - 1].replace("\n", " ")):
+                kw = re.match(r"([A-Za-z_]\w*)\s*=(?!=)", arg)
+                if kw and kw.group(1) not in names:
+                    problems.append(f"references/{ref}.md: B.{verb}({kw.group(1)}=...) is not in the live "
+                                    f"signature ({', '.join(live[verb])})")
+    return problems
+
+
 def check_skill(body: str, raw: str) -> list[str]:
     problems = []
     n = len(raw.splitlines())
@@ -172,6 +212,7 @@ def check_skill(body: str, raw: str) -> list[str]:
     for verb in REQUIRED_VERBS:
         if verb not in documented:
             problems.append(f"B.{verb} must have a live signature line in the Verbs block")
+    problems += check_reference_calls(live)
 
     # CLI block: subcommands and flags against argparse --help.
     subs = set(re.search(r"\{([\w,]+)\}", cli("--help")).group(1).split(","))
@@ -195,10 +236,17 @@ def check_skill(body: str, raw: str) -> list[str]:
             with open(os.path.join(pkg, fname), encoding="utf-8") as fh:
                 source += fh.read()
     for line in body.splitlines():
-        if re.match(r"- \*\*(Materials|Patterns|Light rigs|Backdrops)\*\*", line):
-            for token in re.findall(r"`([A-Za-z][A-Za-z0-9_]+)`", line.split(":", 1)[1]):
+        m = re.match(r"- \*\*(Materials|Patterns|Light rigs|Backdrops)\*\*", line)
+        if m:
+            tokens = re.findall(r"`([A-Za-z][A-Za-z0-9_]+)`", line.split(":", 1)[1])
+            for token in tokens:
                 if f'"{token}"' not in source and f"'{token}'" not in source:
                     problems.append(f"`{token}` is not a name in tools/blenduh/*.py")
+            if m.group(1) in SYNCED_LISTS:
+                fname, const = SYNCED_LISTS[m.group(1)]
+                want = source_tuple(fname, const)
+                if [t for t in tokens if t in want] != list(want):
+                    problems.append(f"{m.group(1)} bullet lists {tokens}; {fname} {const} is {list(want)}")
     return problems
 
 
