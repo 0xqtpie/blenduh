@@ -4,7 +4,7 @@ globs:
 alwaysApply: false
 ---
 
-<!-- GENERATED from skills/blender-production/SKILL.md (sha256 ba9c2d7af17c) by scripts/generate_adapters.py. Do not edit: change SKILL.md and regenerate. -->
+<!-- GENERATED from skills/blender-production/SKILL.md (sha256 1954d597ee1c) by scripts/generate_adapters.py. Do not edit: change SKILL.md and regenerate. -->
 
 > This host has no Stop hook. Nothing will stop you from ending the turn on an unviewed
 > render, so the `accept` step is yours to enforce: open the sheet, read the token, list
@@ -24,15 +24,15 @@ Never call `blender` directly: plain `--python` exits 0 when your script crashes
 | Stage | You do | Ends with | Passes when |
 |---|---|---|---|
 | **0 Brief** | Six comment lines at the top of the script: subject and hero feature · real-world size in metres · key-light direction and mood · three-colour palette · lens and angle · what the viewer notices first | nothing to run | The six lines are in the script header |
-| **1 Clay blockout** | Geometry, `B.place` grounding, `B.backdrop`, `B.light_rig`, `B.camera` + `B.frame`. No materials | `cli run scene.py -- --out out/pass1 --clay` → script calls `B.review(out, clay=True, quality="draft")` | No `GEO_*`, `IMG_*` or `LIGHT_*` FAIL (`MAT_MISSING` is expected here); the silhouette reads in the CLAY panel |
-| **2 Look-dev** | `B.material` presets with `wear` / `smudge` / `dust`, labels, `B.compositor_post` | `B.review("out/pass2", quality="draft")` | 0 FAIL, and no geometry FAIL came back |
+| **1 Clay blockout** | Geometry, `B.place` grounding, `B.backdrop`, `B.light_rig`, `B.camera` + `B.frame`. No materials. Tag mist / smoke / fog domains `obj["blendy_volume"] = True` so the CLAY panel and hero mask skip them | `cli run scene.py -- --out out/pass1 --clay` → script calls `B.review(out, clay=True, quality="draft")` | No `GEO_*`, `IMG_*` or `LIGHT_*` FAIL (`MAT_MISSING` is expected here); the silhouette reads in the CLAY panel |
+| **2 Look-dev** | `B.material` presets with `wear` / `smudge` / `dust`, then the hero craft no preset makes (screens, legends, fasteners, interiors: see *Presets are the floor*), `B.compositor_post` | `B.review("out/pass2", quality="draft")` | 0 FAIL, and no geometry FAIL came back |
 | **3 Polish** | Fix the single worst visible defect. One category per pass: form, light, material or camera | `B.review("out/pass3", quality="draft")` | That defect is gone and nothing regressed |
 | **4 Deliver** | Nothing new. Final-quality render of the accepted scene | `B.deliver("out/final")` | 0 FAIL, and the last review was accepted |
 
 After **every** review, in this order:
 
 1. Read the verdict block. Each FAIL line ends with a literal fix (`-> B.place(knob, on=body)`). Apply it. Never "fix" a FAIL by deleting the ambitious part of the scene.
-2. Open `out/passN/sheet.png` (HERO · CLAY · DETAIL 100% · OVERVIEW) and look at all four panels.
+2. Open `out/passN/sheet.png` (HERO · CLAY · DETAIL 100% · OVERVIEW) and look at all four panels. Re-read the prompt and check every explicit requirement against the pixels, not against your script.
 3. Prove it: `cli accept out/passN <TOKEN> --defects "1. ...; 2. ...; 3. ..."`. The 3-character token is burned into the sheet's corner and is printed nowhere. List three defects you can see, even when the audit says OK. Then fix defect 1 in the next pass.
 
 **Animation adds a motion gate after Stage 1, before any material work:** render
@@ -47,7 +47,7 @@ header, the `--out` / `--clay` / `--deliver` flags and the review-then-deliver f
 
 1. **Scale.** Metres, Z up, real-world size. Everything rests on something: `B.place`, never Z arithmetic.
 2. **No raw primitives.** Nothing from `bpy.ops.mesh.primitive_*` is visible. Every hard edge carries a bevel of 0.5–2% of the part size.
-3. **Three levels of form.** Silhouette, then secondary breakup (seams, panels, insets), then tertiary detail (fasteners, grooves, text).
+3. **Three levels of form.** Silhouette, then secondary breakup (seams, panels, insets), then tertiary detail (fasteners, grooves, text). Organic forms are multi-tier, asymmetric and noise-displaced: never stacked cones for a tree or a lone sphere for a rock.
 4. **Light in a hierarchy.** Large soft key, fill about two stops under, rim to separate. Never one bare point or sun. Give reflections an environment: `B.light_rig`.
 5. **Materials have texture.** Roughness is always texture-driven; no flat colours; metallic is 0 or 1; albedo is never pure black or white.
 6. **Texture scale is physical.** Feature size is in metres against the object (`scale_m=`), never a magic number.
@@ -55,6 +55,13 @@ header, the `--out` / `--clay` / `--deliver` flags and the review-then-deliver f
 8. **Ground the subject.** Sweep, set or environment with a visible contact shadow: `B.backdrop`. No infinite-plane horizon.
 9. **Motion has weight.** Offsets, eases, arcs and holds. Pivots sit at joints (`B.set_pivot`, `B.parent_at`). Nothing starts and stops on the same frames.
 10. **View every render.** Fix the worst defect first. Change one category per pass.
+
+## Presets are the floor, not the ceiling
+
+`B.*` buys a clean foundation, framing and audits in a few lines. Spend the time it saves on what is specific to *this* subject: a scene made only of stock calls passes every audit and still loses to one with a point of view. A preset is a starting value. When the pixels disagree with the prompt (black glass rendering grey, milky glazing), override it: `color=`, `roughness=`, or your own nodes via `B.get_bsdf` and `B.set_bsdf_input`.
+
+- **Author the hero's story.** In Stage 2, list five things a photograph of the real subject would show that no stock call makes, then build them with `bpy`, bmesh and your own node trees: a display bezel and what is on the screen, printed legends, speaker grille, ports, fasteners, seams. Architecture gets a furnished, lit interior behind clear glass. Mist and smoke get noise-driven density, never a uniform box.
+- **Graphics are numpy, not PIL** (Blender's Python has no PIL). Paint a top-down RGBA `uint8` array with numpy, `B.draw_rect_u8` and `B.draw_text_u8(..., bg=None)`, write it with `B.save_rgba_u8_png`, load it into an Image Texture with `extension = 'CLIP'`, and map it in object space: `B.add_mapping_coords(mat, scale_xyz=(1/width, 1/depth, 1), location=(0.5, 0.5, 0))` returns the vector socket to link. Builder UVs are atlases and strips, so an image fed through them lands scattered and unreadable. Light ink on a dark ground; a display is the same image in `Emission Color` at strength 2–6. Read every legend in `hero.png` at 100%.
 
 ## CLI
 
@@ -111,11 +118,11 @@ B.analyze_motion(obj, loop=False, allow_constant_speed=False)
 B.check_joint_integrity(joint_pairs, tolerance=0.002)
 B.check_ground_contact_and_clipping(moving_objs, ground_z=0.0, static_objs=None, allow_pairs=None)
 B.render_motion_filmstrip(scene, output_path, num_frames=8, quality='draft')
-# UV: only matters for UV-driven patterns, labels and export
+# UV: only matters for UV-driven patterns (uv_dot_grid), UV-mapped images and export
 B.analyze_uvs(obj)
 B.smart_unwrap_and_pack(obj, method='MINIMUM_STRETCH')
 B.render_uv_diagnostic(obj, output_path)
-# gates
+# gates: UV FAILs fire only on hero meshes whose materials sample UVs, or tagged obj["blendy_require_uv"] = True; include_uv=True audits all
 B.review(out_dir, targets=None, clay=False, quality='review', include_uv=False, include_motion=False, allow_edge_touch=False)
 B.deliver(out_dir, targets=None, quality='final', save_blend=True, allow_edge_touch=False, render_mp4=False, include_uv=False)
 ```
@@ -160,8 +167,9 @@ Your training data is mostly Blender 2.8–4.x. These are dead in 5.3.1. Use the
 
 ## Budgets and stopping
 
-- Iterate at `quality="draft"` (640×360, seconds per sheet). `"review"` is 960×540, `"final"` is 1920×1080. Only `B.deliver` renders final.
-- At most **4** review passes, then deliver the best accepted one and say what is still wrong.
+- Iterate at `quality="draft"` (640×360, seconds per sheet). `"review"` is 960×540, `"final"` is 1920×1080 at 128 samples. Only `B.deliver` renders final.
+- **4** review passes is the normal budget. If the pixels still break an explicit prompt requirement (black glass rendering grey, an unreadable legend, oval or blurry dots, milky glazing, no visible mist), take up to **2** more passes, each aimed at one named violation. A budget is never a reason to ship a visible prompt violation. After pass 6, deliver the best accepted pass and say what is still wrong, violations first.
+- **Grain is a defect.** If glossy, transmissive or volumetric areas of `final.png` are noisy at 100%, re-render that frame once `B.deliver` passes: `B.render("out/final/final.png", quality="final", samples=256)` (`B.deliver` takes no `samples=`). On a Metal GPU that costs tens of seconds. `B.deliver(out, render_mp4=True)` writes its MP4 with EEVEE; when the motion needs Cycles glass, reflections or volumes, call `B.render_mp4(scene, "out/final/animation.mp4", engine="CYCLES")` (review tier, 48 samples).
 - **Never ship pass 1.** A first render with 0 FAIL has still not been improved once.
-- Stop when a pass has 0 FAIL, is accepted, and your three listed defects are all minor.
+- Stop when a pass has 0 FAIL, is accepted, no explicit prompt requirement is visibly broken, and your three listed defects are all minor.
 - **Numbers catch broken; eyes judge good.** A clean audit is the floor, not the goal. The sheet decides.
