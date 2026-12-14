@@ -29,6 +29,7 @@ coverage for the bitmap font) and returns the canvas, so calls chain::
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import tempfile
@@ -739,6 +740,33 @@ def _image_from_u8(arr_u8, name: str, pack: bool = True):
     return img
 
 
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".tga", ".tif", ".tiff", ".bmp", ".exr")
+_FITS = ("contain", "stretch")
+_INK_ALPHA = 0.1        # alpha above this counts as ink for the decal-region bounds
+_FOCUS_FRAC = 0.4       # densest-ink focus window: this fraction of each canvas side
+_MAX_ALPHA_SCAN = 4096 * 2048  # larger external images skip the alpha scan (full region)
+
+
+def _is_path(src) -> bool:
+    return isinstance(src, (str, os.PathLike))
+
+
+def _load_external_image(src, pack: bool):
+    """Load a logo / label file once (``check_existing=True``: reruns and other objects
+    share one datablock), sRGB + straight alpha, PNG/JPG bytes packed into the .blend."""
+    path = os.path.abspath(os.fspath(src))
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"apply_decal: no image at {path}")
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in IMAGE_EXTENSIONS:
+        raise ValueError(f"apply_decal: {os.path.basename(path)!r} is not an image "
+                         f"({', '.join(IMAGE_EXTENSIONS)})")
+    img = bpy.data.images.load(path, check_existing=True)
+    if tuple(img.size)[0] == 0 or tuple(img.size)[1] == 0:
+        raise ValueError(f"apply_decal: Blender could not decode {path}")
+    return _finish_image(img, pack)
+
+
 def _decal_image(src, name: str, pack: bool):
     if isinstance(src, DecalCanvas):
         return src.to_image(name, pack=pack)
@@ -746,15 +774,79 @@ def _decal_image(src, name: str, pack: bool):
         return _finish_image(src, pack)
     if isinstance(src, np.ndarray):
         return _image_from_u8(src, name, pack)
-    path = os.path.abspath(os.fspath(src))
-    if not os.path.isfile(path):
-        raise FileNotFoundError(f"apply_decal: no image at {path}")
-    old = bpy.data.images.get(name)
-    if old is not None:
-        bpy.data.images.remove(old)
-    img = bpy.data.images.load(path, check_existing=False)
-    img.name = name
-    return _finish_image(img, pack)
+    if _is_path(src):
+        return _load_external_image(src, pack)
+    raise TypeError(f"apply_decal: expected a DecalCanvas, image path, uint8 array or bpy Image, "
+                    f"got {type(src).__name__}")
+
+
+def _alpha_top_down(src, img):
+    """Top-down float alpha ``(H, W)`` of the decal source, or ``None`` when it has no
+    usable alpha (opaque JPG / huge image): the whole region then counts as ink."""
+    if isinstance(src, DecalCanvas):
+        return src.to_float()[..., 3]
+    if isinstance(src, np.ndarray):
+        a = np.asarray(src)
+        if a.ndim == 3 and a.shape[2] == 4:
+            a = a[..., 3].astype(np.float32)
+            return a / 255.0 if a.max() > 1.0 else a
+        return None
+    w, h = (int(v) for v in img.size)
+    if not w or not h or w * h > _MAX_ALPHA_SCAN or img.channels < 4:
+        return None
+    buf = np.empty(w * h * 4, dtype=np.float32)
+    img.pixels.foreach_get(buf)
+    return buf.reshape(h, w, 4)[::-1, :, 3]
+
+
+def _block_mean(a, max_side: int = 128):
+    """Area-average downsample of a 2D array to <= ``max_side`` per side (pure numpy)."""
+    h, w = a.shape
+    gh, gw = min(h, max_side), min(w, max_side)
+    ys = np.linspace(0, h, gh + 1).astype(int)
+    xs = np.linspace(0, w, gw + 1).astype(int)
+    rows = np.add.reduceat(a.astype(np.float64), ys[:-1], axis=0) / np.diff(ys)[:, None]
+    return np.add.reduceat(rows, xs[:-1], axis=1) / np.diff(xs)[None, :]
+
+
+def _ink_windows(alpha):
+    """(ink bbox, densest-ink focus window), both ``(u0, u1, v0, v1)`` in image UV space
+    (u right, v UP like Blender texture space); ``None`` bbox when nothing is inked."""
+    full = (0.0, 1.0, 0.0, 1.0)
+    if alpha is None:
+        return full, full
+    a = np.asarray(alpha, dtype=np.float64)
+    ink = a > _INK_ALPHA
+    if not ink.any():
+        return None, None
+    h, w = a.shape
+    rows, cols = np.nonzero(ink.any(axis=1))[0], np.nonzero(ink.any(axis=0))[0]
+    bbox = (cols[0] / w, (cols[-1] + 1) / w, 1.0 - (rows[-1] + 1) / h, 1.0 - rows[0] / h)
+    g = _block_mean(a)
+    gh, gw = g.shape
+    kh, kw = max(1, int(round(_FOCUS_FRAC * gh))), max(1, int(round(_FOCUS_FRAC * gw)))
+    sat = np.zeros((gh + 1, gw + 1))
+    sat[1:, 1:] = g.cumsum(axis=0).cumsum(axis=1)
+    win = sat[kh:, kw:] - sat[:-kh, kw:] - sat[kh:, :-kw] + sat[:-kh, :-kw]
+    r0, c0 = np.unravel_index(int(np.argmax(win)), win.shape)
+    focus = (c0 / gw, (c0 + kw) / gw, 1.0 - (r0 + kh) / gh, 1.0 - r0 / gh)
+    return tuple(float(v) for v in bbox), tuple(float(v) for v in focus)
+
+
+def _fit_bounds(bnds, img_w: int, img_h: int, fit: str):
+    """``contain``: shrink the region on one axis (centred) so the image keeps its aspect."""
+    if fit != "contain" or not img_w or not img_h:
+        return bnds
+    u0, u1, v0, v1 = bnds
+    su, sv = u1 - u0, v1 - v0
+    ia = img_w / float(img_h)
+    if su / sv > ia:
+        nu = sv * ia
+        cu = (u0 + u1) / 2.0
+        return (cu - nu / 2.0, cu + nu / 2.0, v0, v1)
+    nv = su / ia
+    cv = (v0 + v1) / 2.0
+    return (u0, u1, cv - nv / 2.0, cv + nv / 2.0)
 
 
 def _resolve_side(plane: str, side, use_uv: bool):
@@ -827,14 +919,73 @@ def _assign_slot0(obj, mat):
         obj.material_slots[0].link = "DATA"
 
 
-def apply_decal(obj, canvas_or_path, plane: str = "XY", side=None, bounds=None, use_uv: bool = False,
+def _uv_to_local(bnds, uv_box, flip: bool):
+    """Image-UV box -> local (u_min, u_max, v_min, v_max) on the projection plane."""
+    u0, u1, v0, v1 = bnds
+    su, sv = u1 - u0, v1 - v0
+    a, b = uv_box[0], uv_box[1]
+    if flip:  # u' = 1 - (p - lo) / size
+        a, b = 1.0 - b, 1.0 - a
+    return (u0 + a * su, u0 + b * su, v0 + uv_box[2] * sv, v0 + uv_box[3] * sv)
+
+
+def _box_corners(obj, plane, side, box):
+    """Local 3D corners of a planar decal box on the face it prints on (both faces for
+    ``BOTH``), or the whole local bound box when ``box`` is ``None`` (UV mapping)."""
+    bb = np.array([tuple(c) for c in obj.bound_box], dtype=np.float64)
+    lo, hi = bb.min(axis=0), bb.max(axis=0)
+    if box is None:
+        return [[float(x), float(y), float(z)] for x in (lo[0], hi[0]) for y in (lo[1], hi[1])
+                for z in (lo[2], hi[2])]
+    u_ax, v_ax, n_ax = _PLANES[plane][:3]
+    if side in (None, "BOTH"):
+        ns = (lo[n_ax], hi[n_ax])
+    else:
+        ns = (hi[n_ax],) if side[0] == "+" else (lo[n_ax],)
+    out = []
+    for n in ns:
+        for u in (box[0], box[1]):
+            for v in (box[2], box[3]):
+                p = [0.0, 0.0, 0.0]
+                p[u_ax], p[v_ax], p[n_ax] = float(u), float(v), float(n)
+                out.append(p)
+    return out
+
+
+def _tag_decal_region(obj, entry):
+    """Upsert ``entry`` (by decal ``name``) into ``obj["blenduh_decal_regions"]`` (a JSON
+    list) and set ``obj["blenduh_has_decal"]`` so ``review()`` can aim DETAIL at the ink."""
+    raw = C.get_tag(obj, "decal_regions", "[]")
+    try:
+        regions = json.loads(raw) if isinstance(raw, str) else []
+    except ValueError:
+        regions = []
+    regions = [r for r in regions if isinstance(r, dict) and r.get("name") != entry["name"]]
+    regions.append(entry)
+    obj["blenduh_decal_regions"] = json.dumps(regions)
+    obj["blenduh_has_decal"] = True
+    return regions
+
+
+def apply_decal(obj, canvas_or_path=None, plane: str = "XY", side=None, bounds=None, use_uv: bool = False,
                 roughness: float = 0.35, metallic: float = 0.0, emissive_strength: float = 0.0,
                 coat_weight: float = 0.0, pack: bool = True, name=None, uv_map: str = "",
-                extension=None):
+                extension=None, *, image_path=None, region=None, fit=None):
     """Print a canvas / image onto ``obj`` as silk-screen ink or an emissive display.
 
-    ``canvas_or_path``: ``DecalCanvas``, PNG path, uint8 array or ``bpy.types.Image``; it is
-    stored as a PNG-packed image (``pack=True``) so the .blend is self-contained.
+    ``canvas_or_path``: ``DecalCanvas``, image path (``.png`` / ``.jpg`` / ``.webp`` ...), uint8
+    array or ``bpy.types.Image``; ``image_path=`` is the keyword spelling for an external logo
+    (``apply_decal(obj, image_path="logo.png")`` == ``apply_decal(obj, "logo.png")``). Files
+    load once (``check_existing=True``) and every source is packed (``pack=True``) so the
+    .blend is self-contained. Transparent PNGs composite by their straight alpha (no box).
+
+    * **Region / fit:** ``region=`` (alias of ``bounds``) is the local ``(u_min, u_max, v_min,
+      v_max)`` box to print into (default: the whole face). ``fit='contain'`` (default for image
+      files) keeps the image aspect, centred inside the region; ``'stretch'`` (default for
+      canvases, which you size to the face) fills it exactly.
+    * **Review tagging:** the printed ink box is recorded on ``obj["blenduh_decal_regions"]``
+      (JSON: ``face``, ``region``, ``ink_region``, local corners) with
+      ``obj["blenduh_has_decal"] = True``; ``review()`` aims its DETAIL 100% panel there.
 
     * **Planar (default):** object-space projection onto ``plane`` (``XY`` / ``XZ`` / ``YZ``)
       spanning the local bounding box (or ``bounds=(u_min, u_max, v_min, v_max)`` in local
@@ -856,10 +1007,24 @@ def apply_decal(obj, canvas_or_path, plane: str = "XY", side=None, bounds=None, 
     _require_bpy()
     if getattr(obj, "type", None) != "MESH":
         raise TypeError(f"apply_decal needs a mesh object, got {getattr(obj, 'type', obj)!r}")
+    if image_path is not None:
+        if canvas_or_path is not None:
+            raise TypeError("apply_decal: pass the image as canvas_or_path OR image_path=, not both")
+        canvas_or_path = image_path
+    if canvas_or_path is None:
+        raise TypeError("apply_decal needs a DecalCanvas or an image path (image_path='logo.png')")
+    if region is not None:
+        if bounds is not None and tuple(float(b) for b in bounds) != tuple(float(b) for b in region):
+            raise ValueError("apply_decal: region= is an alias of bounds=; pass only one")
+        bounds = region
+    fit = (fit or ("contain" if _is_path(canvas_or_path) else "stretch")).lower()
+    if fit not in _FITS:
+        raise ValueError(f"apply_decal fit {fit!r} not in {_FITS}")
     plane, side = _resolve_side(plane, side, use_uv)
     name = name or f"{obj.name}_Decal"
     display = float(emissive_strength) > 0.0
     img = _decal_image(canvas_or_path, f"{name}_Image", pack)
+    ink_uv, focus_uv = _ink_windows(_alpha_top_down(canvas_or_path, img))
 
     base = None if display else _base_material(obj, name)
     existing = bpy.data.materials.get(name)
@@ -893,9 +1058,10 @@ def apply_decal(obj, canvas_or_path, plane: str = "XY", side=None, bounds=None, 
         bnds = None
     else:
         u_ax, v_ax, n_ax, readable, _d = _PLANES[plane]
-        bnds = tuple(float(b) for b in bounds) if bounds is not None else _local_bounds(obj, plane)
-        if len(bnds) != 4 or bnds[1] <= bnds[0] or bnds[3] <= bnds[2]:
-            raise ValueError(f"apply_decal bounds must be (u_min, u_max, v_min, v_max) increasing, got {bnds}")
+        req = tuple(float(b) for b in bounds) if bounds is not None else _local_bounds(obj, plane)
+        if len(req) != 4 or req[1] <= req[0] or req[3] <= req[2]:
+            raise ValueError(f"apply_decal bounds must be (u_min, u_max, v_min, v_max) increasing, got {req}")
+        bnds = _fit_bounds(req, int(img.size[0]), int(img.size[1]), fit)
         tcoord = nodes.new("ShaderNodeTexCoord")
         tcoord.name = "BlenduhDecal_Coords"
         tcoord.location = (ox, oy)
@@ -1007,8 +1173,35 @@ def apply_decal(obj, canvas_or_path, plane: str = "XY", side=None, bounds=None, 
     mat["blenduh_decal_plane"] = "" if use_uv else plane
     mat["blenduh_decal_side"] = side or ""
     mat["blenduh_decal_nodes"] = {"image": tex.name, "factor": fac.name}  # unique even when stacked
+    mat["blenduh_decal_fit"] = fit if bnds is not None else ""
     if bnds is not None:
         mat["blenduh_decal_bounds"] = bnds
         w, h = img.size
         mat["blenduh_decal_aspect_ratio"] = ((bnds[1] - bnds[0]) / (bnds[3] - bnds[2])) / (w / h) if h else 0.0
+
+    # -- review tagging: where the ink actually is (local space) -----------------------------
+    flip = bnds is not None and side not in (None, "BOTH") and side != _PLANES[plane][3]
+    ink_box = _uv_to_local(bnds, ink_uv, flip) if bnds is not None and ink_uv else None
+    focus_box = _uv_to_local(bnds, focus_uv, flip) if bnds is not None and focus_uv else None
+    normal = None
+    if bnds is not None and side not in (None, "BOTH"):
+        normal = [0.0, 0.0, 0.0]
+        normal[_AXIS.index(side[1])] = 1.0 if side[0] == "+" else -1.0
+    region_corners = _box_corners(obj, plane, side, bnds)
+    ink_corners = _box_corners(obj, plane, side, ink_box) if ink_box else region_corners
+    mw = np.array(obj.matrix_world, dtype=np.float64)
+    world = np.asarray(ink_corners) @ mw[:3, :3].T + mw[:3, 3]
+    _tag_decal_region(obj, {
+        "name": name, "material": mat.name, "image": img.name, "mode": mode,
+        "mapping": "UV" if use_uv else "OBJECT_PLANAR", "plane": "" if use_uv else plane,
+        "face": side or "", "normal": normal, "fit": fit if bnds is not None else "",
+        "region": list(bnds) if bnds is not None else None,
+        "requested_region": list(req) if bnds is not None else None,
+        "ink_region": list(ink_box) if ink_box else None,
+        "focus_region": list(focus_box) if focus_box else None,
+        "local_corners": region_corners,
+        "ink_corners": ink_corners,
+        "focus_corners": _box_corners(obj, plane, side, focus_box) if focus_box else None,
+        "world_corners": [[float(c) for c in p] for p in world],
+    })
     return mat

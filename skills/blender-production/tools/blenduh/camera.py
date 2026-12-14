@@ -31,10 +31,11 @@ import numpy as np
 
 try:
     import bpy
+    from bpy_extras.object_utils import world_to_camera_view
     from mathutils import Matrix, Vector
 except ImportError:  # pragma: no cover - only outside Blender
     bpy = None
-    Matrix = Vector = None
+    Matrix = Vector = world_to_camera_view = None
 
 from . import _compat as C
 
@@ -515,7 +516,7 @@ def _frame_points(cam, pts, azimuth_deg=35.0, elevation_deg=20.0, fill_ratio=0.7
 def frame(cam, targets=None, azimuth_deg: float = 35.0, elevation_deg: float = 20.0,
           fill_ratio: float = 0.72, rule_of_thirds=(0.0, 0.0), keep_above_ground: bool = True,
           auto_dof: bool = True, architectural_shift: bool | None = None, *, ground_z=None,
-          eye_height=None) -> dict:
+          eye_height=None, fill=None) -> dict:
     """Aspect-exact auto-framing of ``targets`` (default: HERO objects).
 
     Builds the orbit basis at (``azimuth_deg``, ``elevation_deg``) — or a level, pitch-0
@@ -525,12 +526,15 @@ def frame(cam, targets=None, azimuth_deg: float = 35.0, elevation_deg: float = 2
     ``rule_of_thirds`` NDC offset (e.g. ``(1/6, 0)`` = right third) via ``shift_x/shift_y``
     (fitted-dimension normalised, clamped so nothing crops). Guards clip planes, keeps the
     camera ``>= ground + 2 cm``, and (``auto_dof``) sets a thin-lens-safe f/5.6..f/16 focused
-    on the subject centre. Frame AFTER setting the render resolution / aspect.
+    on the subject centre. Frame AFTER setting the render resolution / aspect. ``fill=`` is a
+    short alias of ``fill_ratio`` (``B.frame(cam, B.hero(), fill=0.68)``).
 
     Returns ``{distance, fill_x, fill_y, clipped_edge, focus_distance, fstop, shift, ...}``.
     """
     if architectural_shift is None:
         architectural_shift = bool(C.get_tag(cam, "architectural", False)) if cam is not None else False
+    if fill is not None:
+        fill_ratio = fill
     objs = _resolve_targets(targets)
     pts = _collect_points(objs)
     return _frame_points(cam, pts, azimuth_deg, elevation_deg, fill_ratio, rule_of_thirds,
@@ -991,10 +995,37 @@ def _stops(actual, target):
     return math.log2(t / a)
 
 
+_HERO_SMALL_MAX_DIM = 3.0   # m: larger heroes are architecture / environments (exempt)
+_HERO_SMALL_FAIL = (0.30, 0.045)
+_HERO_SMALL_WARN = (0.36, 0.06)
+
+
+def _hero_small_issue(any_hero, border, frac, h_frac, w_frac, hero_max_dim):
+    """``("FAIL"|"WARN", issue)`` when a studio-scale hero is too small in frame, else None."""
+    if not any_hero or border:
+        return None
+    if hero_max_dim is not None and float(hero_max_dim) >= _HERO_SMALL_MAX_DIM:
+        return None
+    span = max(h_frac, w_frac)
+    if span < _HERO_SMALL_FAIL[0] and frac < _HERO_SMALL_FAIL[1]:
+        level, lim = "FAIL", _HERO_SMALL_FAIL
+    elif span < _HERO_SMALL_WARN[0] and frac < _HERO_SMALL_WARN[1]:
+        level, lim = "WARN", _HERO_SMALL_WARN
+    else:
+        return None
+    return level, {
+        "code": "IMG_HERO_SMALL", "value": _r(span, 3),
+        "limit": f"max(h, w) >= {lim[0]:.2f} or area >= {lim[1]:.1%}",
+        "message": f"hero is small in frame: {h_frac:.0%} height x {w_frac:.0%} width, {frac:.1%} of pixels",
+        "fix": (f"hero fills only {h_frac:.0%}h/{w_frac:.0%}w -> tighten B.frame(cam, B.hero(), fill=0.68) "
+                f"or increase lens_mm"),
+    }
+
+
 def analyze_render_image(image_path, hero_mask=None, min_p50_lum: float = 0.14,
                          max_p50_lum: float = 0.72, max_clipped_pct: float = 3.5,
                          max_crushed_pct: float = 15.0, allow_edge_touch: bool = False, *,
-                         hero_mask_path=None) -> dict:
+                         hero_mask_path=None, hero_max_dim=None) -> dict:
     """Pixel-level QA of a rendered (display-referred sRGB) image -> shared verdict.
 
     Stats: display + linear luminance p05/p50/p95, clipped-white % (all channels >= 252),
@@ -1003,8 +1034,14 @@ def analyze_render_image(image_path, hero_mask=None, min_p50_lum: float = 0.14,
     ``(h, w)`` or a mask PNG path; resized to the image): ``hero_fill_pct``, bbox fill,
     ``hero_touches_border``, ``hero_p50_lum``, ``bg_p50_lum``, ``hero_bg_separation``.
 
+    Also ``hero_frac`` (mask area fraction) and ``hero_height_frac`` / ``hero_width_frac``
+    (mask bbox spans). ``IMG_HERO_SMALL`` flags a product / studio hero that does not
+    command the frame — not edge-touching and (when known) ``hero_max_dim`` < 3 m, so wide
+    architecture / environments are exempt: FAIL when max(h, w) span < 0.30 and area < 4.5 %,
+    WARN when < 0.36 and < 6 %. It replaces the softer ``IMG_HERO_TOO_SMALL`` band it covers.
+
     Codes: IMG_SUBJECT_DARK, IMG_SUBJECT_BRIGHT, IMG_HIGHLIGHTS_CLIPPED, IMG_HERO_CROPPED,
-    IMG_HERO_TOO_SMALL, IMG_LOW_CONTRAST, IMG_FLAT_SILHOUETTE (+ IMG_BLANK,
+    IMG_HERO_SMALL, IMG_HERO_TOO_SMALL, IMG_LOW_CONTRAST, IMG_FLAT_SILHOUETTE (+ IMG_BLANK,
     IMG_SHADOWS_CRUSHED, IMG_SATURATED_HIGHLIGHTS).
     """
     if hero_mask is None and hero_mask_path is not None:
@@ -1076,12 +1113,18 @@ def analyze_render_image(image_path, hero_mask=None, min_p50_lum: float = 0.14,
             "hero_p05_lum": _r(hp05), "hero_p50_lum": _r(hp50), "hero_p95_lum": _r(hp95),
             "bg_p50_lum": _r(bp50), "hero_bg_separation": _r(sep),
             "hero_bg_separation_abs": _r(abs(sep)), "mask_size": (mw, mh),
+            "hero_frac": _r(fill_pct / 100.0, 5), "hero_height_frac": _r(bbox_h),
+            "hero_width_frac": _r(bbox_w),
+            "hero_max_dim_m": None if hero_max_dim is None else _r(hero_max_dim),
         })
-        if not any_hero or fill_pct < 0.5 or bbox_fill < 0.20:
+        small = _hero_small_issue(any_hero, border, fill_pct / 100.0, bbox_h, bbox_w, hero_max_dim)
+        if small is not None:
+            (fails if small[0] == "FAIL" else warns).append(small[1])
+        if not any_hero or fill_pct < 0.5 or (bbox_fill < 0.20 and small is None):
             fails.append({"code": "IMG_HERO_TOO_SMALL", "value": _r(bbox_fill, 3), "limit": ">= 0.20",
                           "message": f"hero spans {bbox_fill:.2f} of frame ({fill_pct:.1f}% px)",
                           "fix": "B.frame(cam, fill_ratio=0.72) or move the camera closer"})
-        elif bbox_fill < 0.40:
+        elif bbox_fill < 0.40 and small is None:
             warns.append({"code": "IMG_HERO_TOO_SMALL", "value": _r(bbox_fill, 3), "limit": ">= 0.40",
                           "message": f"hero spans only {bbox_fill:.2f} of frame",
                           "fix": "B.frame(cam, fill_ratio=0.72)"})
@@ -1181,9 +1224,21 @@ def _aspect_resolution(scene, quality, resolution):
     return int(round(w / 2.0) * 2), int(round(h / 2.0) * 2)
 
 
+def _hero_max_dim(objs):
+    """Largest world AABB side of the (non-volume) hero, or None when it has no geometry."""
+    objs = [o for o in objs or [] if not _is_volume_only(o)]
+    if not objs:
+        return None
+    try:
+        pts = _collect_points(objs, max_verts=2048)
+    except ValueError:
+        return None
+    return float(np.max(pts.max(axis=0) - pts.min(axis=0)))
+
+
 def render(output_path, quality: str = "review", camera=None, clay: bool = False, engine=None,
            resolution=None, samples=None, analyze: bool = True, targets=None, *,
-           allow_edge_touch: bool = False, mask_path=None) -> dict:
+           allow_edge_touch: bool = False, mask_path=None, denoise=None) -> dict:
     """The single render owner: configure, render, time, mask, analyse.
 
     ``_compat.configure_render_engine`` sets the tier (draft 640x360/24 spp, review
@@ -1192,7 +1247,8 @@ def render(output_path, quality: str = "review", camera=None, clay: bool = False
     neutral matte clay ``view_layer.material_override`` and hides volume-only objects (mist /
     smoke would otherwise become opaque clay blocks); both are restored in ``finally:``. The
     still is written by ``write_still`` (one AgX pass). With ``analyze`` a hero mask is
-    rendered (``<name>_mask.png``) and ``analyze_render_image`` runs.
+    rendered (``<name>_mask.png``) and ``analyze_render_image`` runs. ``denoise=False`` skips
+    the Cycles denoiser for this render only (``None`` = tier default).
     """
     scene = _scene()
     vl = bpy.context.view_layer
@@ -1216,6 +1272,8 @@ def render(output_path, quality: str = "review", camera=None, clay: bool = False
         saved.set(scene, "camera", cam)
         saved.set(scene.render, "filepath", output_path)
         saved.set(scene.render, "use_file_extension", True)
+        if denoise is not None and scene.render.engine == "CYCLES":
+            saved.set(scene.cycles, "use_denoising", bool(denoise))
         if clay:
             clay_mat = _clay_material()
             saved.set(vl, "material_override", clay_mat)
@@ -1235,6 +1293,8 @@ def render(output_path, quality: str = "review", camera=None, clay: bool = False
         "quality": info["quality"], "engine": info["engine"],
         "device": info["device"], "backend": info["backend"],
         "resolution": tuple(info["resolution"]), "samples": info["samples"],
+        "denoise": (bool(denoise) if denoise is not None else
+                    bool(getattr(scene.cycles, "use_denoising", False)) if info["engine"] == "CYCLES" else None),
         "mask_path": None, "analysis": None, "ok": True,
     }
     if analyze:
@@ -1247,7 +1307,8 @@ def render(output_path, quality: str = "review", camera=None, clay: bool = False
                                     resolution=_mask_resolution(scene, 320))
             result["mask_path"] = mp
             result["mask_time_s"] = round(time.perf_counter() - t1, 3)
-        verdict = analyze_render_image(output_path, hero_mask=mask, allow_edge_touch=allow_edge_touch)
+        verdict = analyze_render_image(output_path, hero_mask=mask, allow_edge_touch=allow_edge_touch,
+                                       hero_max_dim=_hero_max_dim(hero))
         verdict["stats"]["render_time_s"] = result["time_s"]
         result["analysis"] = verdict
         result["ok"] = verdict["ok"]
@@ -1374,19 +1435,171 @@ def _public(report):
 
 
 # ---------------------------------------------------------------------------
+# DETAIL targeting: decal-aware / explicit crops of the hero view
+# ---------------------------------------------------------------------------
+
+_CROP_FILL = 0.80          # target occupies this much of the DETAIL frame (limiting axis)
+_CROP_ZOOM = (1.25, 16.0)  # hero-view magnification range of a DETAIL crop
+_FOCUS_SPAN = 0.5          # a decal wider/taller than this (NDC) is cropped to its densest ink
+# Draft review CLAY / OVERVIEW: half resolution (a quarter of the pixels), no denoiser, and
+# 4x samples per pixel = the same total sample budget as a full panel. Measured on Metal:
+# GPU OIDN start-up, not sampling, dominates a 320 px render, so this is ~25-40 % faster per
+# panel and, after the box-filter downsample into the sheet quadrant, as clean as denoised.
+_DRAFT_FAST = {"res_scale": 0.5, "spp_scale": 4.0, "denoise": False}
+
+
+def _set_resolution(scene, res):
+    r = scene.render
+    r.resolution_x, r.resolution_y = int(res[0]), int(res[1])
+
+
+def _project(scene, cam, pts):
+    """World points -> ``(N, 3)`` camera-view coords (x, y in [0, 1] frame NDC incl. shift, z depth)."""
+    return np.array([tuple(world_to_camera_view(scene, cam, Vector(tuple(float(c) for c in p))))
+                     for p in pts], dtype=np.float64)
+
+
+def _ndc_box(scene, cam, pts):
+    """Clipped NDC bbox ``(x0, x1, y0, y1)`` of world points, or None when behind / off-frame."""
+    q = _project(scene, cam, pts)
+    if q.size == 0 or (q[:, 2] <= 0.0).any():
+        return None
+    x0, x1, y0, y1 = q[:, 0].min(), q[:, 0].max(), q[:, 1].min(), q[:, 1].max()
+    cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    if not (0.0 <= cx <= 1.0 and 0.0 <= cy <= 1.0):
+        return None
+    return (max(0.0, x0), min(1.0, x1), max(0.0, y0), min(1.0, y1))
+
+
+def _decal_regions(obj):
+    if not C.get_tag(obj, "has_decal", False):
+        return []
+    raw = C.get_tag(obj, "decal_regions", "[]")
+    try:
+        regions = json.loads(raw) if isinstance(raw, str) else []
+    except ValueError:
+        return []
+    out = []
+    for e in regions:
+        if not isinstance(e, dict) or not e.get("ink_corners"):
+            continue
+        mat = e.get("material")
+        if mat and bpy.data.materials.get(mat) is None:  # material replaced since: stale tag
+            continue
+        out.append(e)
+    return out
+
+
+def _decal_candidates(scene, cam, hero_objs):
+    """Every decal on a hero mesh that is in front of, inside and facing the hero camera."""
+    cam_pos = np.array(cam.matrix_world.translation, dtype=np.float64)
+    cands = []
+    for obj in hero_objs:
+        if obj.type != "MESH":
+            continue
+        mw = np.array(obj.matrix_world, dtype=np.float64)
+        nrm_m = np.linalg.inv(mw[:3, :3]).T if abs(np.linalg.det(mw[:3, :3])) > 1e-12 else mw[:3, :3]
+        for e in _decal_regions(obj):
+            world = np.asarray(e["ink_corners"], dtype=np.float64) @ mw[:3, :3].T + mw[:3, 3]
+            ctr = world.mean(axis=0)
+            if e.get("normal"):
+                n = nrm_m @ np.asarray(e["normal"], dtype=np.float64)
+                if float(n @ (cam_pos - ctr)) <= 0.0:  # printed on a face turned away
+                    continue
+            box = _ndc_box(scene, cam, world)
+            if box is None:
+                continue
+            used = "ink"
+            if max(box[1] - box[0], box[3] - box[2]) > _FOCUS_SPAN and e.get("focus_corners"):
+                fworld = np.asarray(e["focus_corners"], dtype=np.float64) @ mw[:3, :3].T + mw[:3, 3]
+                fbox = _ndc_box(scene, cam, fworld)
+                if fbox is not None:
+                    world, box, used = fworld, fbox, "focus"
+            area = (box[1] - box[0]) * (box[3] - box[2])
+            cands.append({"object": obj.name, "decal": e.get("name"), "mode": e.get("mode", "ink"),
+                          "face": e.get("face", ""), "region_used": used, "ndc_box": box,
+                          "ndc_area": float(area), "points": world})
+    # silk-screen ink before emissive screens, then the largest on-screen decal
+    cands.sort(key=lambda c: (c["mode"] != "ink", -c["ndc_area"]))
+    return cands
+
+
+def _explicit_detail_points(target, hero_pts):
+    """``detail_target`` (xyz / Object / name) -> world points to crop to."""
+    if isinstance(target, str):
+        obj = bpy.data.objects.get(target)
+        if obj is None:
+            raise ValueError(f"review: detail_target {target!r} is not an object name")
+        target = obj
+    if bpy is not None and isinstance(target, bpy.types.Object):
+        return _collect_points([target], max_verts=2048), target.name
+    p = np.asarray(target, dtype=np.float64).reshape(-1)
+    if p.size != 3 or not np.isfinite(p).all():
+        raise ValueError(f"review: detail_target must be (x, y, z), an Object or its name; got {target!r}")
+    diag = float(np.linalg.norm(np.ptp(hero_pts, axis=0))) if hero_pts is not None else 0.5
+    rad = max(1e-3, 0.06 * diag)
+    corners = np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)], dtype=np.float64)
+    return p + rad * corners, "point"
+
+
+def _crop_camera(scene, hero_cam, box, name):
+    """A DETAIL camera that is an exact zoomed crop of ``hero_cam``: same position and
+    orientation (so the same occluders, reflections and glare), longer lens / smaller
+    ortho scale, shift recentred on ``box`` (hero-frame NDC). Returns ``(cam, info)``."""
+    hd = hero_cam.data
+    tx, ty, hfit, aspect = _frustum(hero_cam, scene)
+    bw, bh = max(1e-4, box[1] - box[0]), max(1e-4, box[3] - box[2])
+    zoom = min(_CROP_ZOOM[1], max(_CROP_ZOOM[0], _CROP_FILL / max(bw, bh)))
+    cx, cy = (box[0] + box[1]) / 2.0, (box[2] + box[3]) / 2.0
+    det = camera(name, lens_mm=hd.lens, sensor_width=hd.sensor_width,
+                 clip_start=hd.clip_start, clip_end=hd.clip_end)
+    cd = det.data
+    cd.sensor_fit = hd.sensor_fit
+    cd.sensor_height = hd.sensor_height
+    cd.type = hd.type
+    if hd.type == "ORTHO":
+        cd.ortho_scale = hd.ortho_scale / zoom
+    else:
+        cd.lens = hd.lens * zoom
+    # shift is in units of the fitted frame side; the crop centre's offset from the optical
+    # axis is (shift0 + ndc - 0.5) fitted widths in the hero frame -> x zoom in the crop.
+    if hfit:
+        sx, sy = hd.shift_x + (cx - 0.5), hd.shift_y + (cy - 0.5) / aspect
+    else:
+        sx, sy = hd.shift_x + (cx - 0.5) * aspect, hd.shift_y + (cy - 0.5)
+    cd.shift_x, cd.shift_y = float(sx * zoom), float(sy * zoom)
+    cd.dof.use_dof = False
+    det.matrix_world = hero_cam.matrix_world.copy()
+    return det, {"zoom": float(zoom), "lens_mm": float(cd.lens), "shift": (float(cd.shift_x), float(cd.shift_y)),
+                 "hero_ndc_box": tuple(float(v) for v in box), "hero_ndc_center": (float(cx), float(cy)),
+                 "crop_of": hero_cam.name}
+
+
+# ---------------------------------------------------------------------------
 # 7. review()
 # ---------------------------------------------------------------------------
 
 def review(out_dir, targets=None, clay: bool = False, quality: str = "review",
            include_uv: bool = False, include_motion: bool = False,
-           allow_edge_touch: bool = False) -> dict:
+           allow_edge_touch: bool = False, detail_target=None) -> dict:
     """4-panel look-dev review with a burned-in 3-char view token.
 
     Panels: (1) HERO from ``scene.camera`` (clay if ``clay=True``), (2) CLAY hero (neutral
-    ``material_override``: form / light / silhouette), (3) DETAIL — a 100 mm close-up on
-    the hero's top-front edge (bevels, materials, DOF off), (4) OVERVIEW — a 35 mm, 55°
-    elevated orbit showing grounding, backdrop, layout and scale. Composited by
+    ``material_override``: form / light / silhouette), (3) DETAIL 100%, (4) OVERVIEW — a
+    35 mm, 55° elevated orbit showing grounding, backdrop, layout and scale. Composited by
     ``_compat.compose_review_sheet`` -> ``out_dir/sheet.png`` (+ ``hero.png``).
+
+    DETAIL target, first match wins: ``detail_target=(x, y, z)`` / ``Object`` / name; else the
+    largest on-camera, camera-facing decal a hero carries (``apply_decal`` tags
+    ``obj["blenduh_decal_regions"]``; a decal spanning > half the frame is cropped to its
+    densest ink); both render as an exact zoomed crop of the HERO camera (same viewpoint, so
+    the same glare / occluding knobs). Otherwise a 100 mm close-up on the hero's top-front
+    edge (bevels, materials, DOF off). ``report["detail_target"]`` says which was used.
+
+    ``quality="draft"`` renders CLAY and OVERVIEW at 50 % resolution without the denoiser
+    (whose GPU start-up dominates small renders) at the same total sample budget (4x spp on a
+    quarter of the pixels); the sheet quadrants are smaller than that anyway. HERO and DETAIL
+    stay at the full draft tier. ``review`` / ``final`` render every panel at the tier.
 
     Runs every available audit (geometry, materials, lighting, UV, optional motion — sibling
     tools are imported lazily — plus ``analyze_render_image``), merges them, writes
@@ -1410,18 +1623,29 @@ def review(out_dir, targets=None, clay: bool = False, quality: str = "review",
 
     paths = {k: os.path.join(out_dir, f"{k}.png") for k in ("hero", "clay", "detail", "overview")}
     renders, panel_framing = {}, {}
+    detail_info = {"kind": "none"}
     orig_cam = scene.camera
     t_start = time.perf_counter()
     try:
         renders["hero"] = render(paths["hero"], quality=quality, camera=hero_cam, clay=clay,
                                  analyze=True, targets=hero_objs or None,
                                  allow_edge_touch=allow_edge_touch)
+        # Asymmetric draft: diagnostic CLAY / OVERVIEW panels at half resolution + samples.
+        fast = {}
+        if str(quality).lower() == "draft":
+            hw_, hh_ = renders["hero"]["resolution"]
+            k_ = _DRAFT_FAST["res_scale"]
+            fast = {"resolution": (max(2, int(round(hw_ * k_ / 2.0)) * 2), max(2, int(round(hh_ * k_ / 2.0)) * 2)),
+                    "samples": max(8, int(round(renders["hero"]["samples"] * _DRAFT_FAST["spp_scale"]))),
+                    "denoise": _DRAFT_FAST["denoise"]}
         if clay:
             C.save_rgba_u8_png(C.load_image_rgba_u8(paths["hero"]), paths["clay"])
             renders["clay"] = {"path": paths["clay"], "time_s": 0.0, "reused": "hero"}
         else:
             renders["clay"] = render(paths["clay"], quality=quality, camera=hero_cam, clay=True,
-                                     analyze=False)
+                                     analyze=False, **fast)
+        hero_res = tuple(renders["hero"]["resolution"])
+        _set_resolution(scene, hero_res)  # crop projection + DETAIL use the hero frame exactly
 
         if hero_objs:
             pts = _collect_points(hero_objs)
@@ -1430,19 +1654,45 @@ def review(out_dir, targets=None, clay: bool = False, quality: str = "review",
             h_az, h_el, _hd = _orbit_angles(hero_cam, ctr)
             h_el = max(5.0, min(60.0, h_el))
             r, u, f, _v = _basis(h_az, h_el)
-            # DETAIL: top-front edge of the hero (where bevels and material response read).
-            yn = (pts @ u - (pts @ u).min()) / max(1e-9, np.ptp(pts @ u))
-            fn = ((-pts @ f) - (-pts @ f).min()) / max(1e-9, np.ptp(pts @ f))
-            anchor = pts[int(np.argmax(yn + 0.6 * fn))]
-            diag = float(np.linalg.norm(hi - lo))
-            rad = 0.18 * diag
             corners = np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)])
-            box = np.clip(anchor + rad * corners, lo, hi)
-            det = camera(_AUDIT_CAMERAS[0], lens_mm=100.0, clip_start=0.001)
-            panel_framing["detail"] = _frame_points(det, box, h_az - 12.0, h_el + 8.0, 0.85,
-                                                    auto_dof=False, ground_z=float(lo[2]))
-            det.data.dof.use_dof = False
-            renders["detail"] = render(paths["detail"], quality=quality, camera=det, analyze=False)
+            # DETAIL: explicit target > on-camera decal > top-front edge of the hero.
+            crop_box = None
+            if detail_target is not None:
+                tpts, tname = _explicit_detail_points(detail_target, pts)
+                crop_box = _ndc_box(scene, hero_cam, tpts)
+                detail_info = {"kind": "explicit", "target": tname}
+                if crop_box is None:
+                    detail_info.update(kind="hero_edge", fallback="detail_target is off-camera")
+            else:
+                cands = _decal_candidates(scene, hero_cam, hero_objs)
+                if cands:
+                    c0 = cands[0]
+                    crop_box = c0["ndc_box"]
+                    detail_info = {"kind": "decal", "object": c0["object"], "decal": c0["decal"],
+                                   "mode": c0["mode"], "face": c0["face"], "region_used": c0["region_used"],
+                                   "candidates": [f"{c['object']}:{c['decal']}" for c in cands]}
+                elif any(_decal_regions(o) for o in hero_objs):
+                    detail_info = {"kind": "hero_edge", "fallback": "decals off-camera or facing away"}
+                else:
+                    detail_info = {"kind": "hero_edge"}
+            if crop_box is not None:
+                det, crop = _crop_camera(scene, hero_cam, crop_box, _AUDIT_CAMERAS[0])
+                detail_info.update(crop)
+                panel_framing["detail"] = {"mode": "crop", **crop}
+            else:
+                # top-front edge of the hero (where bevels and material response read).
+                yn = (pts @ u - (pts @ u).min()) / max(1e-9, np.ptp(pts @ u))
+                fn = ((-pts @ f) - (-pts @ f).min()) / max(1e-9, np.ptp(pts @ f))
+                anchor = pts[int(np.argmax(yn + 0.6 * fn))]
+                diag = float(np.linalg.norm(hi - lo))
+                rad = 0.18 * diag
+                box = np.clip(anchor + rad * corners, lo, hi)
+                det = camera(_AUDIT_CAMERAS[0], lens_mm=100.0, clip_start=0.001)
+                panel_framing["detail"] = _frame_points(det, box, h_az - 12.0, h_el + 8.0, 0.85,
+                                                        auto_dof=False, ground_z=float(lo[2]))
+                det.data.dof.use_dof = False
+            renders["detail"] = render(paths["detail"], quality=quality, camera=det, analyze=False,
+                                       resolution=hero_res)
             # OVERVIEW: elevated wide context (hero AABB inflated 2.2x around its centre).
             ext = (hi - lo) / 2.0 * 2.2 + 1e-3
             ctx = np.array([ctr + ext * c for c in corners])
@@ -1451,7 +1701,7 @@ def review(out_dir, targets=None, clay: bool = False, quality: str = "review",
             panel_framing["overview"] = _frame_points(ov, ctx, h_az + 35.0, 55.0, 0.8,
                                                       auto_dof=False, ground_z=float(lo[2]))
             ov.data.dof.use_dof = False
-            renders["overview"] = render(paths["overview"], quality=quality, camera=ov, analyze=False)
+            renders["overview"] = render(paths["overview"], quality=quality, camera=ov, analyze=False, **fast)
         else:
             renders["detail"] = renders["overview"] = None
     finally:
@@ -1459,12 +1709,20 @@ def review(out_dir, targets=None, clay: bool = False, quality: str = "review",
             C.remove_if_exists(nm, "OBJECT")
             C.remove_if_exists(nm, "CAMERA")
         scene.camera = orig_cam if orig_cam is not None else hero_cam
+        if renders.get("hero"):
+            _set_resolution(scene, renders["hero"]["resolution"])
 
     image_verdict = renders["hero"]["analysis"]
     merged, audit_info = _run_audits(scene, targets, image_verdict, include_uv, include_motion)
 
     tiles = {k: (C.load_image_rgba_u8(paths[k]) if renders.get(k) else None)
              for k in ("hero", "clay", "detail", "overview")}
+    if tiles["hero"] is not None:  # fast draft panels: upscale to the hero size (aspect kept)
+        hh_, hw_ = tiles["hero"].shape[:2]
+        for k in ("clay", "overview"):
+            t_ = tiles[k]
+            if t_ is not None and t_.shape[0] < hh_ and abs(t_.shape[1] / t_.shape[0] - hw_ / hh_) < 0.02:
+                tiles[k] = C.resize_rgba_u8(t_, hw_, hh_)
     token = C.generate_view_token()
     sheet = C.compose_review_sheet(tiles["hero"], tiles["clay"], tiles["detail"], tiles["overview"],
                                    token=token, verdict_summary="REVIEW  " + _summary_line(merged))
@@ -1481,6 +1739,12 @@ def review(out_dir, targets=None, clay: bool = False, quality: str = "review",
         "hero_path": paths["hero"],
         "panels": {k: (renders[k]["path"] if renders.get(k) else None) for k in paths},
         "render_times_s": {k: (renders[k].get("time_s") if renders.get(k) else None) for k in paths},
+        "panel_render": {k: ({"resolution": renders[k].get("resolution"), "samples": renders[k].get("samples"),
+                              "denoise": renders[k].get("denoise")}
+                             if renders.get(k) and "resolution" in renders[k] else None) for k in paths},
+        "draft_fast_panels": sorted(k for k in ("clay", "overview") if fast and renders.get(k)
+                                    and "resolution" in renders[k]),
+        "detail_target": detail_info,
         "total_time_s": round(time.perf_counter() - t_start, 3),
         "quality": quality, "clay": bool(clay),
         "render": {k: renders["hero"][k] for k in ("engine", "device", "backend", "resolution", "samples")},

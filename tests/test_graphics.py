@@ -667,6 +667,162 @@ with warnings.catch_warnings(record=True) as caught:
     white = L > 0.7
     check("silk-screen legends read bright against the anodized plate", white.sum() > 300, f"{white.sum()} px")
 
+    # ------------------------------------------------------------------------------------
+    print("== 18. v3.0: external transparent PNG logo via apply_decal(obj, image_path=...)")
+    import json  # noqa: E402
+
+    # A real transparent logo file the way design tools export it: straight alpha, and the
+    # fully transparent pixels carry WHITE RGB (the classic white-box / white-fringe trap).
+    LW, LH = 600, 300
+    lcv = (G.decal_canvas(LW, LH, bg=None)
+           .rounded_rect(0.01, 0.02, 0.98, 0.96, radius=0.06, stroke="#ffffff", stroke_width=10)
+           .circle(0.22, 0.5, 0.3, fill="#ff6a1a")
+           .text(0.66, 0.5, "LOGO", scale=11, align="center", valign="middle", color="#ffffff"))
+    logo_u8 = lcv.to_u8()
+    logo_u8[logo_u8[..., 3] == 0, :3] = 255
+    logo_path = C.save_rgba_u8_png(logo_u8, os.path.join(OUT, "logo_transparent.png"))
+    back = C.load_image_rgba_u8(logo_path)
+    check("logo PNG on disk: straight alpha, transparent pixels are white RGB",
+          back.shape == (LH, LW, 4) and (back[..., 3] == 0).mean() > 0.4
+          and (back[back[..., 3] == 0][:, :3] == 255).all() and np.array_equal(back, logo_u8))
+
+    shown = [o for o in scene.objects if o.type not in ("CAMERA", "LIGHT") and not o.hide_render]
+    for ob_ in shown:
+        ob_.hide_render = True
+    slab = B.rounded_box("LogoSlab", size=(FW, FD, FT), corner_radius=0.004, edge_bevel=0.001)
+    smat = B.material(slab, "plastic_matte", color="#1c1e22")
+    REG = (-0.10, 0.0, -0.04, 0.04)           # 0.10 x 0.08 m box on the left half of the top
+    n_img0 = len(bpy.data.images)
+    lmat = G.apply_decal(slab, image_path=logo_path, region=REG, name="LogoSlab_Logo")
+    limg = bpy.data.images[lmat["blenduh_decal_image"]]
+    check("image_path=: file loaded once, packed, sRGB, straight alpha, path kept",
+          len(bpy.data.images) == n_img0 + 1 and limg.packed_file is not None
+          and tuple(limg.size) == (LW, LH) and limg.colorspace_settings.name == "sRGB"
+          and limg.alpha_mode == "STRAIGHT"
+          and os.path.normpath(bpy.path.abspath(limg.filepath)) == os.path.normpath(logo_path))
+    want_b = (-0.10, 0.0, -0.025, 0.025)      # contain: 2:1 logo centred in the 0.10 x 0.08 region
+    check("fit='contain' (default for files): aspect preserved, centred inside region=",
+          lmat["blenduh_decal_fit"] == "contain"
+          and np.allclose(lmat["blenduh_decal_bounds"], want_b, atol=1e-6)
+          and abs(lmat["blenduh_decal_aspect_ratio"] - 1.0) < 1e-6, str(tuple(lmat["blenduh_decal_bounds"])))
+    check("logo composites over the base material by alpha (Base Color mix factor = alpha x mask)",
+          lmat["blenduh_decal_base"] == smat.name
+          and C.mix_socket(C.get_bsdf(lmat).inputs["Base Color"].links[0].from_node, "Factor").is_linked
+          and lmat.node_tree.nodes[lmat["blenduh_decal_nodes"]["image"]].image == limg)
+
+    slab2 = B.rounded_box("LogoSlab2", size=(FW, FD, FT), corner_radius=0.004, edge_bevel=0.001)
+    slab2.location = (0.0, 0.3, 0.0)
+    slab2.hide_render = True
+    B.material(slab2, "plastic_matte", color="#1c1e22")
+    m_pos = G.apply_decal(slab2, logo_path, region=REG, fit="stretch")
+    check("positional path == image_path=: same shared datablock (check_existing), no duplicate image",
+          m_pos["blenduh_decal_image"] == limg.name and len(bpy.data.images) == n_img0 + 1
+          and not any(".0" in i.name for i in bpy.data.images))
+    check("fit='stretch' fills region= exactly (aspect hint != 1)",
+          np.allclose(m_pos["blenduh_decal_bounds"], REG, atol=1e-6)
+          and abs(m_pos["blenduh_decal_aspect_ratio"] - (1.25 / 2.0)) < 1e-6
+          and m_pos["blenduh_decal_fit"] == "stretch")
+    check("bad sources raise clearly",
+          raises(TypeError, G.apply_decal, slab2, lcv, image_path=logo_path) is not None
+          and raises(TypeError, G.apply_decal, slab2) is not None
+          and raises(FileNotFoundError, G.apply_decal, slab2, image_path=os.path.join(OUT, "nope.png")) is not None
+          and raises(ValueError, G.apply_decal, slab2, image_path=os.path.abspath(__file__)) is not None
+          and raises(ValueError, G.apply_decal, slab2, logo_path, fit="cover") is not None
+          and raises(ValueError, G.apply_decal, slab2, logo_path, bounds=REG, region=(0, 1, 0, 1)) is not None)
+
+    regs = json.loads(slab["blenduh_decal_regions"])
+    r0 = regs[0] if len(regs) == 1 else {}
+    ink = r0.get("ink_region") or (0, 0, 0, 0)
+    corners = np.asarray(r0.get("ink_corners") or [[0, 0, 0]])
+    check("obj['blenduh_decal_regions'] JSON: face +Z, region, ink box, local corners on the top face",
+          slab["blenduh_has_decal"] is True and r0.get("name") == "LogoSlab_Logo" and r0.get("face") == "+Z"
+          and r0.get("normal") == [0.0, 0.0, 1.0] and np.allclose(r0.get("region"), want_b, atol=1e-6)
+          and np.allclose(r0.get("requested_region"), REG, atol=1e-6)
+          and want_b[0] - 1e-6 <= ink[0] < ink[1] <= want_b[1] + 1e-6
+          and want_b[2] - 1e-6 <= ink[2] < ink[3] <= want_b[3] + 1e-6
+          and corners.shape == (4, 3) and np.allclose(corners[:, 2], FT, atol=1e-4)
+          and r0.get("mode") == "ink" and r0.get("material") == lmat.name, json.dumps(r0)[:200])
+    preg = {r["name"]: r for r in json.loads(plate["blenduh_decal_regions"])}
+    fp = preg.get("Faceplate_Decal", {})
+    fr_, fo_ = fp.get("region") or (0, 0, 0, 0), fp.get("focus_region") or (0, 0, 0, 0)
+    check("full-face legend canvas: densest-ink focus window = 40% x 40% of the region, inside it",
+          sorted(preg) == ["Faceplate_Decal", "Faceplate_Front"]
+          and abs((fo_[1] - fo_[0]) - 0.4 * (fr_[1] - fr_[0])) < 0.01 * FW
+          and abs((fo_[3] - fo_[2]) - 0.4 * (fr_[3] - fr_[2])) < 0.01 * FD
+          and fr_[0] - 1e-6 <= fo_[0] and fo_[1] <= fr_[1] + 1e-6
+          and fr_[2] - 1e-6 <= fo_[2] and fo_[3] <= fr_[3] + 1e-6
+          and len(fp.get("focus_corners") or []) == 4, f"region {fr_} focus {fo_}")
+    G.apply_decal(slab, image_path=logo_path, region=REG, name="LogoSlab_Logo")
+    G.apply_decal(slab, G.decal_canvas(256, 64, bg=None).text(0.5, 0.5, "V3", scale=6, align="center",
+                                                               valign="middle"),
+                  plane="XZ", name="LogoSlab_Front")
+    regs = json.loads(slab["blenduh_decal_regions"])
+    check("rerun upserts by name; a second decal appends (2 regions, front face -Y)",
+          [r["name"] for r in regs] == ["LogoSlab_Logo", "LogoSlab_Front"] and regs[1]["face"] == "-Y"
+          and np.allclose(np.asarray(regs[1]["ink_corners"])[:, 1], -FD / 2, atol=1e-4))
+    lmat = bpy.data.materials["LogoSlab_Logo"]
+
+    # Ink-factor probe (alpha x +Z mask) from straight above: the logo lands in the contained
+    # box with its 2:1 aspect, soft anti-aliased edges, and nothing in the transparent area.
+    ltop = probe([(bpy.data.materials["LogoSlab_Front"], lmat["blenduh_decal_nodes"]["factor"])], "+Z")
+    ph, pw = ltop.shape
+
+    def to_px(x, y):  # local metres -> top-down probe pixels (ortho_scale 0.26 spans the width)
+        return pw / 2 + x / 0.26 * pw, ph / 2 - y / 0.26 * pw
+    ys_, xs_ = np.nonzero(ltop > 0.5)
+    x0p, y0p = to_px(want_b[0], want_b[3])
+    x1p, y1p = to_px(want_b[1], want_b[2])
+    bw_, bh_ = xs_.max() - xs_.min() + 1, ys_.max() - ys_.min() + 1
+    check("probe: logo ink inside the contained box, 2:1 aspect preserved on the part",
+          xs_.min() >= x0p - 2 and xs_.max() <= x1p + 2 and ys_.min() >= y0p - 2 and ys_.max() <= y1p + 2
+          and abs(bw_ / bh_ - 2.0) < 0.12, f"ink {bw_}x{bh_}px box x {x0p:.0f}..{x1p:.0f} y {y0p:.0f}..{y1p:.0f}")
+    hole = ltop[int(y0p + 0.5 * (y1p - y0p)), int(x0p + 0.43 * (x1p - x0p))]
+    outside = ltop[int(ph / 2), int(to_px(0.06, 0)[0])]
+    check("probe: transparent logo pixels print NOTHING (no white box), outside region clean",
+          hole < 0.02 and outside < 0.01 and ltop[(ltop > 0.05) & (ltop < 0.95)].size > 20,
+          f"hole {hole:.3f} outside {outside:.3f}")
+
+    # Cycles beauty: logo over dark plastic, straight-down orthographic view.
+    lcam = bpy.data.objects.get("LogoCam") or bpy.data.objects.new("LogoCam", bpy.data.cameras.new("LogoCam"))
+    if lcam.name not in scene.collection.objects:
+        scene.collection.objects.link(lcam)
+    lcam.data.type = "ORTHO"
+    lcam.data.ortho_scale = 0.26
+    lcam.data.clip_start, lcam.data.clip_end = 0.001, 10.0
+    lcam.location = (0.0, 0.0, 1.0)
+    lcam.rotation_euler = (0.0, 0.0, 0.0)
+    scene.camera = lcam
+    C.configure_render_engine(scene, engine="CYCLES", quality="review", resolution=(780, 300), samples=64)
+    C.configure_color_management(scene)
+    lproof = os.path.join(OUT, "test_graphics_logo.png")
+    scene.render.filepath = lproof
+    t_r = time.time()
+    bpy.ops.render.render(write_still=True)
+    limg_px = C.load_image_rgba_u8(lproof).astype(np.float64) / 255.0
+    LL = lum(limg_px)
+    check(f"logo Cycles render written ({time.time() - t_r:.1f}s)", limg_px.shape[:2] == (300, 780))
+    sx_ = 780 / 0.26
+    px = lambda x, y: (int(round(390 + x * sx_)), int(round(150 - y * sx_)))  # noqa: E731
+    hx, hy = px(want_b[0] + 0.43 * 0.10, 0.0)            # transparent gap between disc and text
+    ox_, oy_ = px(want_b[0] + 0.43 * 0.10, 0.034)        # bare plastic just above the logo box
+    dx_, dy_ = px(want_b[0] + 0.22 * 0.10, 0.0)           # orange disc centre
+    gap = LL[hy - 2:hy + 3, hx - 2:hx + 3].mean()
+    bare = LL[oy_ - 2:oy_ + 3, ox_ - 2:ox_ + 3].mean()
+    disc = limg_px[dy_ - 2:dy_ + 3, dx_ - 2:dx_ + 3, :3].mean(axis=(0, 1))
+    white = (LL > 0.6) & (np.arange(780)[None, :] > px(want_b[0] + 0.5 * 0.10, 0)[0])
+    check("transparent logo area renders as the plastic beneath (no white box / halo)",
+          abs(gap - bare) < 0.03 and gap < 0.25, f"gap {gap:.3f} bare {bare:.3f}")
+    check("logo ink renders: orange disc + white LOGO letters",
+          disc[0] > 0.45 and disc[0] > disc[1] + 0.15 and disc[0] > disc[2] + 0.3 and white.sum() > 400,
+          f"disc {np.round(disc, 3)} white px {white.sum()}")
+    ring = (LL > bare + 0.25) & ~white
+    rr, cc = np.nonzero(ring)
+    check("no bright fringe outside the logo footprint",
+          rr.size == 0 or (cc.min() >= px(want_b[0], 0)[0] - 3 and cc.max() <= px(want_b[1], 0)[0] + 3),
+          f"{rr.size} px")
+    for ob_ in shown:
+        ob_.hide_render = False
+
     other = [w for w in caught]
 
 print("== warnings")
