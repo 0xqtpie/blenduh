@@ -3,7 +3,7 @@
 > **TL;DR**
 > 1. Never ship one bare point light or sun in a flat grey world. Call `B.light_rig("<preset>", subject=B.hero())` after the geometry is final: sizes, distances and watts scale from the subject's evaluated bounds.
 > 2. Build with ratios, then set the camera. Key 0 EV, fill −2 EV (`key_fill_stops`), rim +0.5–1 EV. Fix overall brightness with `scene.view_settings.exposure` (`exposure_offset=`), never with world strength.
-> 3. Sky = `ShaderNodeTexSky` `MULTIPLE_SCATTERING` (there is no `'NISHITA'`). It is physically bright: −4.3 EV at midday, −3.0 at golden hour, +2.0 at blue hour.
+> 3. Sky = `ShaderNodeTexSky` `MULTIPLE_SCATTERING` (there is no `'NISHITA'`). It is physically bright: −4.3 EV at midday, −3.0 at golden hour, +0.6 at blue hour (sun −5.5°).
 > 4. Judge emissives after exposure: effective = strength × 2^exposure, kept at 1.5–4.5. Real lights do the illuminating.
 > 5. 5.3.1 lights have native Kelvin (`use_temperature`, `temperature`), `exposure` and `normalize`. Light linking lives on the light **Object**. EEVEE ignores `spread`, gobos and portals.
 
@@ -12,11 +12,11 @@
 | Preset | What it builds | World | View exposure | Use for |
 |---|---|---|---|---|
 | `softbox_product` | 4800 K key softbox (spread 75°), 7000 K fill `key_fill_stops` under, 6500 K rim strip light-linked to the hero, 5600 K overhead disk, black negative-fill card | split: dark camera backdrop + 0.2 vertical studio dome for reflections | 0 (rig carries a −1.5 EV studio gain) | products, props, look-dev |
-| `dramatic_rim` | teal RGB rim + 2200 K warm kicker (both hero-linked, spread 25°) + soft raking 4200 K key | flat dark (0.04) | 0 | moody, sci-fi, silhouettes. `split=False` gives neutral 6500 K rims |
+| `dramatic_rim` | narrow teal RGB rim + 2200 K warm kicker grazing from behind (azimuth ±130°, elevation ~28°/22°, both hero-linked, spread 45°) + dim raking 4200 K key; −1.8 EV vs v1 | flat, strength 0.015 | 0 | moody, sci-fi, silhouettes; glossy black glass stays jet-black in the centre with rims on the silhouette. `split=False` gives neutral 6500 K rims |
 | `window_light` | warm 4300 K raking sun (angle 2°), 6200 K window softbox, cool 7500 K bounce | flat interior (0.03) | 0 | still life, food, tabletop |
 | `daylight_arch` | `MULTIPLE_SCATTERING` sky, sun 48°, disc on | sky | **−4.3** | architecture, exteriors |
 | `golden_hour` | sky, sun 5°, air 1.2, aerosol 3.0, sun 0.8° | sky | **−3.0** | warm low-sun exteriors |
-| `blue_hour` | sky, sun −3°, disc off, ozone 1.6 | sky | **+2.0** | dusk; add warm practicals |
+| `blue_hour` | sky, sun −5.5°, disc off, ozone 2.2 | sky | **+0.6** | deep navy-cobalt twilight; add warm 2700 K practicals |
 | `night_practical` | 2700 K practical disk + 9000 K moon rim (hero-linked) | flat night blue (0.02, 0.028, 0.06) | 0 | night interiors, lamps |
 
 ```python
@@ -54,7 +54,7 @@ A key about as large as its distance gives a soft but shaped terminator. Metals 
 | Midday | 45–60° | 1.0 | 1.0 | 1.0 | on, 0.545° | **−4.3 EV** | Base Contrast |
 | Hazy noon | 50° | 1.0 | 4–8 | 1.0 | on | ≈ −4.0 (untested) | Medium Low Contrast |
 | Golden hour | 3–8° (5°) | 1.2 | 2–4 (3) | 1.0 | on, 0.8° | **−3.0 EV** | Punchy |
-| Blue hour | −2 to −5° (−3°) | 1.0–1.2 | 1.5 | 1.4–2.0 | off | **+2.0 EV** | Medium High Contrast |
+| Blue hour | −4 to −6° (−5.5°) | 1.0–1.2 | 1.5 | 2.0–2.4 (2.2) | off | **+0.6 EV** | Medium High Contrast |
 | Window interior (Cycles) | 15–25° | 1.0 | 2.0 | 1.0 | on | **−1.5 EV** | Medium High Contrast |
 
 - `sky_type` ∈ `SINGLE_SCATTERING`, `MULTIPLE_SCATTERING` (default), `PREETHAM`, `HOSEK_WILKIE`. `'NISHITA'` raises. `dust_density` is now `aerosol_density`.
@@ -88,7 +88,7 @@ key_obj.light_linking.blocker_collection = blockers     # shadow linking (Cycles
 ## 5. Emissive and practical discipline
 
 - **Effective HDR = emission strength × 2^view_exposure.** Keep 1.5–4.5 for visible practicals. Measured: dusk windows at strength 3.0 with +2 EV (effective 12) clipped 12.6% of the frame; strength 0.6 (effective 2.4) clipped 0%.
-- So under `blue_hour` (+2 EV), window and lamp emitters need strength ≈ 0.4–1.1. Under `daylight_arch` (−4.3 EV) they need ≈ 30–90 to read at all.
+- So under `blue_hour` (+0.6 EV), window and lamp emitters need strength ≈ 1.0–3.0 (the old −3° / +2 EV recipe read as a daytime-cyan sky and bleached practicals to white). Under `daylight_arch` (−4.3 EV) they need ≈ 30–90 to read at all.
 - Colour emitters with Blackbody (`B.material(obj, "emissive", temp_k=2700, strength=...)`), not eyeballed RGB.
 - A lamp = emissive shade at ~3 effective + a real 2700 K Point or Area inside (100 W, `shadow_soft_size` 0.08) doing the lighting.
 - Bloom only above linear 1.0: compositor Glare threshold ≥ 0.95 (see `camera-render.md`).

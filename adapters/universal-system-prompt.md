@@ -1,4 +1,4 @@
-<!-- GENERATED from skills/blender-production/SKILL.md (sha256 324446e10fc8) by scripts/generate_adapters.py. Do not edit: change SKILL.md and regenerate. -->
+<!-- GENERATED from skills/blender-production/SKILL.md (sha256 ba9c2d7af17c) by scripts/generate_adapters.py. Do not edit: change SKILL.md and regenerate. -->
 
 # System prompt: blender-production
 
@@ -117,7 +117,7 @@ B.smart_unwrap_and_pack(obj, method='MINIMUM_STRETCH')
 B.render_uv_diagnostic(obj, output_path)
 # gates
 B.review(out_dir, targets=None, clay=False, quality='review', include_uv=False, include_motion=False, allow_edge_touch=False)
-B.deliver(out_dir, targets=None, quality='final', save_blend=True, allow_edge_touch=False, render_mp4=False)
+B.deliver(out_dir, targets=None, quality='final', save_blend=True, allow_edge_touch=False, render_mp4=False, include_uv=False)
 ```
 
 - **Materials** (`B.MATERIAL_PRESETS`): `anodized_aluminum` `brushed_steel` `aged_brass` `brushed_copper` `mirror_chrome` `painted_metal` `glazed_ceramic` `matte_plaster` `concrete` `weathered_stone` `walnut_wood` `linen_fabric` `plastic_matte` `plastic_gloss` `rubber_matte` `rubber_translucent` `obsidian_gloss` `clear_glass` `frosted_glass` `emissive` `obsidian_magma`

@@ -754,6 +754,85 @@ def animate_camera(cam, target=None, keys=None, orbit_sweep_deg: float | None = 
 # 4. render_hero_mask()
 # ---------------------------------------------------------------------------
 
+def _active_material_output(tree):
+    outs = [n for n in tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial"]
+    return next((n for n in outs if n.is_active_output), outs[0] if outs else None)
+
+
+def _volume_only_material(mat) -> bool:
+    """True when ``mat``'s active Material Output has a linked Volume and no linked Surface."""
+    tree = getattr(mat, "node_tree", None)
+    if tree is None:
+        return False
+    out = _active_material_output(tree)
+    if out is None:
+        return False
+    vol, surf = out.inputs.get("Volume"), out.inputs.get("Surface")
+    return bool(vol is not None and vol.is_linked and not (surf is not None and surf.is_linked))
+
+
+def _is_volume_only(obj) -> bool:
+    """Mist / smoke / fog containers: a ``VOLUME`` object, an object tagged
+    ``obj["blendy_volume"] = True``, or a mesh whose every assigned material is volume-only.
+
+    A clay ``material_override`` or the hero mask's white emission would turn these into opaque
+    blocks, so they are hidden from both renders."""
+    if obj.type == "VOLUME":
+        return True
+    if bool(obj.get("blendy_volume", False)):
+        return True
+    if obj.type not in _MESHABLE:
+        return False
+    mats = [s.material for s in obj.material_slots if s.material is not None]
+    return bool(mats) and all(_volume_only_material(m) for m in mats)
+
+
+def _hide_volume_only(saved, scene) -> list:
+    """``hide_render = True`` (recorded in ``saved`` for restore) on every volume-only object."""
+    hidden = []
+    for o in scene.objects:
+        if o.type in _RENDERABLE and not o.hide_render and _is_volume_only(o):
+            if saved.set(o, "hide_render", True):
+                hidden.append(o.name)
+    return hidden
+
+
+_UV_TEX_NODES = ("ShaderNodeTexImage", "ShaderNodeTexEnvironment")
+
+
+def _tree_samples_uv(tree, seen=None) -> bool:
+    seen = set() if seen is None else seen
+    if tree is None or tree.name in seen:
+        return False
+    seen.add(tree.name)
+    for n in tree.nodes:
+        idn = n.bl_idname
+        if idn == "ShaderNodeTexCoord" and n.outputs["UV"].is_linked:
+            return True
+        if idn == "ShaderNodeUVMap" and any(o.is_linked for o in n.outputs):
+            return True
+        if idn == "ShaderNodeTexImage" and not n.inputs["Vector"].is_linked:
+            return True  # an unlinked image Vector defaults to the active UV map
+        if idn == "ShaderNodeNormalMap" and n.space == "TANGENT" and n.outputs["Normal"].is_linked:
+            return True  # tangent-space normal maps need UV tangents
+        if idn == "ShaderNodeTangent" and n.direction_type == "UV_MAP" and n.outputs["Tangent"].is_linked:
+            return True
+        if idn == "ShaderNodeGroup" and _tree_samples_uv(getattr(n, "node_tree", None), seen):
+            return True
+    return False
+
+
+def samples_uv(obj) -> bool:
+    """True when ``obj`` actually needs its UVs: tagged ``obj["blendy_require_uv"]``, or one of
+    its materials reads a UV coordinate (linked Texture Coordinate ``UV`` / UV Map output, an
+    Image Texture with an unlinked Vector, tangent-space normal map or UV tangent).
+    Object-space procedural materials (every ``B.material`` preset by default) do not."""
+    if bool(obj.get("blendy_require_uv", False)):
+        return True
+    return any(_tree_samples_uv(getattr(s.material, "node_tree", None))
+               for s in obj.material_slots if s.material is not None)
+
+
 def _emission_material(name, rgba, strength=1.0):
     C.remove_if_exists(name, "MATERIAL")
     mat = bpy.data.materials.new(name)
@@ -783,14 +862,15 @@ def render_hero_mask(output_path, targets=None, camera=None, resolution=(320, 18
 
     Temporarily: white emission ``material_override`` on everything, every non-HERO
     renderable object set to ``is_holdout`` (renders black and still occludes the hero),
-    black world, ``Standard`` view, no compositor / DOF / motion blur, 1-sample Cycles with
-    transparent film. The coverage is read from alpha and saved as a white-on-black PNG.
-    EVERYTHING (engine, sampling, resolution, colour management, world, override, camera,
-    holdouts, output settings) is restored in ``finally:``.
+    volume-only objects (mist / smoke cubes, see ``_is_volume_only``) hidden, black world,
+    ``Standard`` view, no compositor / DOF / motion blur, 1-sample Cycles with transparent
+    film. The coverage is read from alpha and saved as a white-on-black PNG. EVERYTHING
+    (engine, sampling, resolution, colour management, world, override, camera, holdouts,
+    hide_render, output settings) is restored in ``finally:``.
     """
     scene = _scene()
     vl = bpy.context.view_layer
-    hero = set(o.name for o in _resolve_targets(targets))
+    hero = set(o.name for o in _resolve_targets(targets) if not _is_volume_only(o))
     cam = camera or scene.camera
     if cam is None:
         raise RuntimeError("render_hero_mask: no camera (create one with B.camera() + B.frame()).")
@@ -841,6 +921,7 @@ def render_hero_mask(output_path, targets=None, camera=None, resolution=(320, 18
         saved.set(scene, "world", black_world)
         white = _emission_material("_BlendyMaskWhite", (1.0, 1.0, 1.0, 1.0), 1.0)
         saved.set(vl, "material_override", white)
+        _hide_volume_only(saved, scene)
         for o in scene.objects:
             if o.type in _RENDERABLE:
                 saved.set(o, "is_holdout", o.name not in hero)
@@ -1107,7 +1188,8 @@ def render(output_path, quality: str = "review", camera=None, clay: bool = False
     ``_compat.configure_render_engine`` sets the tier (draft 640x360/24 spp, review
     960x540/48, final 1920x1080/128 — Metal GPU + GPU OIDN), keeping the scene's aspect.
     ``engine=None`` keeps a Cycles/EEVEE scene engine (else Cycles). ``clay=True`` applies a
-    neutral matte clay ``view_layer.material_override`` (restored in ``finally:``). The
+    neutral matte clay ``view_layer.material_override`` and hides volume-only objects (mist /
+    smoke would otherwise become opaque clay blocks); both are restored in ``finally:``. The
     still is written by ``write_still`` (one AgX pass). With ``analyze`` a hero mask is
     rendered (``<name>_mask.png``) and ``analyze_render_image`` runs.
     """
@@ -1127,6 +1209,7 @@ def render(output_path, quality: str = "review", camera=None, clay: bool = False
 
     saved = _Saved()
     clay_mat = None
+    hidden_volumes = []
     t0 = time.perf_counter()
     try:
         saved.set(scene, "camera", cam)
@@ -1135,6 +1218,7 @@ def render(output_path, quality: str = "review", camera=None, clay: bool = False
         if clay:
             clay_mat = _clay_material()
             saved.set(vl, "material_override", clay_mat)
+            hidden_volumes = _hide_volume_only(saved, scene)
         bpy.ops.render.render(write_still=True)
     finally:
         saved.restore()
@@ -1146,7 +1230,8 @@ def render(output_path, quality: str = "review", camera=None, clay: bool = False
 
     result = {
         "path": output_path, "time_s": round(render_s, 3), "camera": cam.name,
-        "clay": bool(clay), "quality": info["quality"], "engine": info["engine"],
+        "clay": bool(clay), "clay_hidden_volumes": hidden_volumes,
+        "quality": info["quality"], "engine": info["engine"],
         "device": info["device"], "backend": info["backend"],
         "resolution": tuple(info["resolution"]), "samples": info["samples"],
         "mask_path": None, "analysis": None, "ok": True,
@@ -1226,14 +1311,20 @@ def _run_audits(scene, targets, image_verdict, include_uv=False, include_motion=
         parts["lighting"] = guarded("lighting", audit_lighting, scene=scene, subject=targets)
 
     hero = [o for o in _resolve_targets(targets)]
-    if include_uv:
+    # Smart UV gating: include_uv=True audits every hero mesh; otherwise only meshes whose
+    # materials actually sample UVs (or are tagged blendy_require_uv) can FAIL on UVs, so an
+    # object-space procedural part (knurled knob, screw, slab) never costs an unwrap pass.
+    meshes = [o for o in hero if o.type == "MESH" and not _is_volume_only(o)]
+    uv_objs = meshes if include_uv else [o for o in meshes if samples_uv(o)]
+    uv_skipped = [o.name for o in meshes if o not in uv_objs]
+    if uv_objs:
         try:
             from .uv_inspect import analyze_uvs
         except ImportError:
             analyze_uvs = None
             skipped.append("uv")
         if analyze_uvs is not None:
-            items = [(o.name, guarded(f"uv:{o.name}", analyze_uvs, o)) for o in hero if o.type == "MESH"]
+            items = [(o.name, guarded(f"uv:{o.name}", analyze_uvs, o)) for o in uv_objs]
             parts["uv"] = _concat_verdicts(items)
 
     if include_motion:
@@ -1252,7 +1343,8 @@ def _run_audits(scene, targets, image_verdict, include_uv=False, include_motion=
     if extra:
         parts.update(extra)
     merged = C.merge_verdicts(parts)
-    return merged, {"ran": ran, "skipped": skipped, "errors": errors}
+    return merged, {"ran": ran, "skipped": skipped, "errors": errors,
+                    "uv_audited": [o.name for o in uv_objs], "uv_skipped_object_space": uv_skipped}
 
 
 def _summary_line(verdict) -> str:
@@ -1295,11 +1387,15 @@ def review(out_dir, targets=None, clay: bool = False, quality: str = "review",
     elevated orbit showing grounding, backdrop, layout and scale. Composited by
     ``_compat.compose_review_sheet`` -> ``out_dir/sheet.png`` (+ ``hero.png``).
 
-    Runs every available audit (geometry, materials, lighting, optional UV / motion — sibling
+    Runs every available audit (geometry, materials, lighting, UV, optional motion — sibling
     tools are imported lazily — plus ``analyze_render_image``), merges them, writes
     ``out_dir/report.json`` (``token``, ``accepted: False``, ``defects: []``, ``verdict``,
     ``sheet_path``), prints the <= 15-line verdict block (never the token) and returns the
     report (with the token masked).
+
+    UV gating: ``include_uv=False`` audits only hero meshes whose materials sample UVs (or
+    tagged ``obj["blendy_require_uv"]``, see ``samples_uv``); ``include_uv=True`` audits
+    every hero mesh. Volume-only objects are hidden in every CLAY render and hero mask.
     """
     scene = _scene()
     out_dir = os.path.abspath(os.fspath(out_dir))
@@ -1405,11 +1501,13 @@ def review(out_dir, targets=None, clay: bool = False, quality: str = "review",
 # ---------------------------------------------------------------------------
 
 def deliver(out_dir, targets=None, quality: str = "final", save_blend: bool = True,
-            allow_edge_touch: bool = False, render_mp4: bool = False) -> dict:
+            allow_edge_touch: bool = False, render_mp4: bool = False,
+            include_uv: bool = False) -> dict:
     """Final delivery: ``out_dir/final.png`` at ``quality`` (default ``final``: 1920x1080,
     128 spp Metal Cycles + GPU OIDN), optional ``out_dir/scene.blend`` (saved as a copy),
     optional ``animation.mp4`` (via ``motion.render_mp4`` when available), full audits,
-    ``out_dir/deliver_report.json``, and the <= 15-line verdict block."""
+    ``out_dir/deliver_report.json``, and the <= 15-line verdict block. UV gates run on hero
+    meshes that sample UVs (``include_uv=True``: on every hero mesh), as in ``review``."""
     scene = _scene()
     out_dir = os.path.abspath(os.fspath(out_dir))
     os.makedirs(out_dir, exist_ok=True)
@@ -1441,7 +1539,7 @@ def deliver(out_dir, targets=None, quality: str = "final", save_blend: bool = Tr
         bpy.ops.wm.save_as_mainfile(filepath=blend_path, copy=True, check_existing=False)
 
     extra = {"deliver": C.make_verdict(warns=extra_warns)} if extra_warns else None
-    merged, audit_info = _run_audits(scene, targets, final["analysis"], include_uv=True,
+    merged, audit_info = _run_audits(scene, targets, final["analysis"], include_uv=include_uv,
                                      include_motion=True, extra=extra)
     report = {
         "kind": "deliver",

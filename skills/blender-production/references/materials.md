@@ -11,7 +11,7 @@
 
 | Preset | Class | Built-in pattern | Roughness band | Notes |
 |---|---|---|---|---|
-| `anodized_aluminum` | metal | `anodized_grain` | 0.22–0.36 | slate F0 (0.36, 0.39, 0.43), Anisotropic 0.25, thin coat 0.15 |
+| `anodized_aluminum` | metal | `anodized_grain` | 0.24–0.33 | bead-blasted satin: slate F0 (0.36, 0.39, 0.43), Anisotropic 0.25, thin coat 0.15, 0.35 mm bead, bump 0.012 |
 | `brushed_steel` | metal | `brushed_metal` | 0.18–0.32 | stainless F0, Anisotropic 0.72 |
 | `aged_brass` | metal | none | 0.24–0.48 | patinated F0 (0.76, 0.61, 0.31) |
 | `brushed_copper` | metal | `brushed_metal` | 0.18–0.32 | measured Cu F0/F82 |
@@ -26,12 +26,12 @@
 | `plastic_matte` | dielectric | none | 0.52–0.74 | IOR 1.46 |
 | `plastic_gloss` | dielectric | none | 0.08–0.18 | IOR 1.49 |
 | `rubber_matte` | dielectric | none | 0.58–0.78 | albedo 0.032, faint sheen |
-| `rubber_translucent` | dielectric | none | 0.36–0.56 | Random Walk SSS, scale 12 mm (for lit pads, gummy parts) |
+| `rubber_translucent` | dielectric | none | 0.34–0.50 | smoky silicone (0.14, 0.15, 0.17), Random Walk SSS 0.65 @ 8 mm (synth pads, gummy parts; never chalk white unlit) |
 | `obsidian_gloss` | dielectric | none | 0.03–0.12 | albedo 0.03, coat 0.6 @ 0.02 |
-| `clear_glass` | glass | none | 0.005–0.03 | IOR 1.52, dispersion 0.35 @ Abbe 58.6 |
+| `clear_glass` | glass | none | 0.008–0.016 | architectural glazing: IOR 1.48, Transmission 0.96, **Thin Wall on by default** (`thin_wall=False` for solid glass), shadow rays pass via Light Path `Is Shadow Ray` → Transparent BSDF (`shadow_transparent=False` to disable), dispersion 0.35 @ Abbe 58.6 |
 | `frosted_glass` | glass | `frosted_glass` | 0.20–0.34 | sand-blast micro bump |
 | `emissive` | emissive | none | 0.14–0.24 | 3000 K, strength 2.5; override `temp_k=`, `strength=` |
-| `obsidian_magma` | emissive | `obsidian_magma` | 0.08–0.40 | 1400 K cracks, strength 6 |
+| `obsidian_magma` | emissive | `obsidian_magma` | 0.03–0.08 | jet-black glass (0.003, 0.003, 0.004), IOR 1.52, coat 0.85 @ 0.03; domain-warped crimson → orange → amber fissures, strength 2.8 |
 
 ```python
 m = B.material(body, "anodized_aluminum", color="#2b2f36", wear=0.15, smudge=0.2)
@@ -84,7 +84,7 @@ Replaces the material's tree with a macro (0.3–2 m) + meso (identity) + micro 
 | Pattern | Key params (defaults) | Use |
 |---|---|---|
 | `brushed_metal` | `scale_m=0.0015`, `anisotropy=0.65`, `brush_axis="X"`, `tarnish=0.35` | linear brushed panels |
-| `anodized_grain` | `scale_m=0.0004`, `roughness=0.38` | anodized casings |
+| `anodized_grain` | `scale_m=0.00035`, `roughness=0.28` (band −0.04/+0.05), `bump_strength=0.012` | bead-blasted satin anodized casings |
 | `ceramic_glaze` | `coat_weight=1.0`, `speckle_density=0.18`, `scale_m=0.006` | glazed pottery |
 | `weathered_stone` | `roughness_range=(0.62, 0.88)`, `scale_m=0.045`, `bump_strength=0.6` | rock, masonry |
 | `concrete` | `formwork="board"`, `board_m=0.15`, `tie_spacing_m=0.6`, `tie_radius_m=0.012` | architecture |
@@ -92,7 +92,7 @@ Replaces the material's tree with a macro (0.3–2 m) + meso (identity) + micro 
 | `woven_fabric` | `scale_m=0.003`, `sheen_weight=0.8`, `secondary_color` | linen, cotton, upholstery |
 | `wet_surface` | `wetness=0.45`, `puddle_size_m=0.8`, `scale_m=0.008` | wet stone and asphalt: puddles roughness 0.03–0.05, dry 0.82–0.90, water coat IOR 1.33 |
 | `frosted_glass` | `roughness=0.32`, `ior=1.5`, `thin_wall=False`, `tint` | etched glass |
-| `obsidian_magma` | `crack_scale_m=0.12`, `crack_width=0.06`, `emission_strength=4.0`, `obsidian_roughness=(0.04, 0.14)` | lava cracks in black glass |
+| `obsidian_magma` | `crack_scale_m=0.12`, `crack_width=0.06`, `emission_strength=2.8`, `obsidian_roughness=(0.03, 0.08)`, `coat_weight=0.85` | jagged, branching lava fissures (2-layer fBm domain warp + hairlines) in black glass |
 | `uv_dot_grid` | `coords="UV"`, `repeat_u=12`, `repeat_v=12`, `dot_radius=0.28`, `dot_color="#1d3f9b"`, `shape="dots"\|"stripes"\|"checker"` | dots and labels that must stay round |
 
 Object coordinates: Mapping Scale = 1 / feature size, so a 5 mm ring stays 5 mm on any unit-scale object. Apply scale first, because object space ignores it. Procedural 3D noise never tiles, so triplanar projection is unnecessary.

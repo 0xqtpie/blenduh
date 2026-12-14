@@ -87,10 +87,10 @@ Wet-read cues, in order of impact:
 
 ## 5. Glow, lava and embers under AgX
 
-- Start from `B.material(core, "obsidian_magma", strength=4.0)`:
-  - glossy black obsidian plates (roughness 0.04–0.14);
-  - Voronoi cracks with a red→orange ramp ((0.30, 0.012, 0) → (0.85, 0.10, 0.004) → (1.0, 0.30, 0.02));
-  - emission strength scaled by crack heat. `crack_scale_m` = plate size (default 0.12 m).
+- Start from `B.material(core, "obsidian_magma")` (strength 2.8):
+  - jet-black glossy obsidian plates (albedo 0.003, roughness 0.03–0.08, IOR 1.52, coat 0.85) with a faint conchoidal bump;
+  - Voronoi `DISTANCE_TO_EDGE` fissures on a 2-layer fBm domain warp (detail 6, roughness 0.65): jagged, branching cracks plus hairlines, never soccer-ball cells;
+  - deep crimson (0.85, 0.02, 0) → molten orange (1.0, 0.22, 0.01) → hot amber (1.0, 0.48, 0.04) ramp, emission scaled by crack heat. `crack_scale_m` = plate size (default 0.12 m).
 - **Keep the orange-red:** AgX desaturates highlights toward white as they approach its ceiling.
   - Hold effective emission at roughly 2–6 on the cracks. Keep the hue from the ramp or Blackbody 1200–1600 K; above ~2000 K reads yellow-white.
   - Check the `B.render(...)` stats: clipped under 3% and `IMG_SATURATED_HIGHLIGHTS` absent.

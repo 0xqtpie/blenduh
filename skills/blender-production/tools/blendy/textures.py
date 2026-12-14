@@ -684,6 +684,9 @@ def _b_brushed_metal(g, bsdf, P):
 
 
 def _b_anodized_grain(g, bsdf, P):
+    """Bead-blasted satin anodizing (Apple / Teenage Engineering): a ~0.35 mm micro-bead
+    texture with a whisper of bump and a tight satin roughness band ``roughness -0.04/+0.05``
+    (0.24-0.33 at the 0.28 default), so it reads as smooth satin metal, never sandblasted grit."""
     s = float(P["scale_m"])
     base = _rgb(P["base_color"])
     r0 = float(P["roughness"])
@@ -694,14 +697,16 @@ def _b_anodized_grain(g, bsdf, P):
     micro = g.fac(g.noise(v, s * 0.35, detail=3.0, rough=0.6))
     low = g.fac(g.noise(v, 0.3, detail=3.0, rough=0.5))
     mid = g.fac(g.noise(v, 0.04, detail=4.0, rough=0.6))
-    smudge = g.mr(g.wsum((low, 0.6), (mid, 0.4)), 0.3, 0.7, -1.0, 1.0)
-    rough = g.wsum((bead_r, 0.14), (smudge, 0.05), (micro, 0.04), bias=r0 - 0.09, clamp=True)
+    smudge = g.mr(g.wsum((low, 0.6), (mid, 0.4)), 0.3, 0.7)
+    # 0..1 satin variation: bead-to-bead sheen, a faint handling smudge, sub-bead micro grain.
+    t = g.wsum((bead_r, 0.5), (smudge, 0.3), (micro, 0.2))
+    rough = g.mr(t, 0.2, 0.8, max(0.0, r0 - 0.04), min(1.0, r0 + 0.05))
     dye = g.mr(g.fac(g.noise(v, 0.6, detail=2.0, rough=0.5)), 0.35, 0.65)
-    col = g.mixc(g.m("MULTIPLY", dye, 0.25), base, _scale_rgb(base, 0.85))
-    sparkle = g.mr(bead_r, 0.88, 0.95)
-    col = g.mixc(g.m("MULTIPLY", sparkle, 0.2), col, _scale_rgb(base, 1.3))
-    height = g.wsum((dimple, 0.7), (micro, 0.3))
-    normal = g.bump(height, 0.12, max(0.00008, 0.4 * s))
+    col = g.mixc(g.m("MULTIPLY", dye, 0.12), base, _scale_rgb(base, 0.92))
+    sparkle = g.mr(bead_r, 0.9, 0.97)
+    col = g.mixc(g.m("MULTIPLY", sparkle, 0.05), col, _scale_rgb(base, 1.08))
+    height = g.wsum((dimple, 0.75), (micro, 0.25))
+    normal = g.bump(height, float(P["bump_strength"]), max(0.00005, 0.3 * s))
     g.set(bsdf, "Base Color", col)
     g.set(bsdf, "Metallic", 1.0)
     g.set(bsdf, "Roughness", rough)
@@ -995,37 +1000,55 @@ def _b_obsidian_magma(g, bsdf, P):
     rlo, rhi = (P["obsidian_roughness"] if isinstance(P["obsidian_roughness"], (tuple, list))
                 else (float(P["obsidian_roughness"]), float(P["obsidian_roughness"]) + 0.06))
     v = _coords(g, P)
-    warp = _sock(g.noise(v, cs * 3.0, detail=3.0, rough=0.5).outputs, "Color")
-    vw = g.v("ADD", v, g.v("SCALE", g.v("SUBTRACT", warp, (0.5, 0.5, 0.5)), scale=cs * 0.6))
+    # Domain warp: two fBm layers (coarse bends + fine jaggies, detail 6 / roughness 0.65)
+    # blended by a VECTOR Mix, so Voronoi cells lose their soccer-ball polygons and the
+    # fissures run jagged, irregular and branching.
+    warp_a = _sock(g.noise(v, cs * 1.1, detail=6.0, rough=0.65).outputs, "Color")
+    warp_b = _sock(g.noise(g.v("ADD", v, (3.7, 1.3, 5.9)), cs * 0.3, detail=6.0, rough=0.65).outputs,
+                   "Color")
+    warp = g.mixv(0.35, warp_a, warp_b)
+    vw = g.v("ADD", v, g.v("SCALE", g.v("SUBTRACT", warp, (0.5, 0.5, 0.5)), scale=cs * 1.6))
+    # Primary coarse fissures, width varying along their length.
     big = g.voronoi(vw, cs, "DISTANCE_TO_EDGE")
     d = _sock(big.outputs, "Distance")
-    crack = g.mr(d, 0.0, width, 1.0, 0.0, interp="SMOOTHSTEP")
-    core = g.mr(d, 0.0, width * 0.35, 1.0, 0.0, interp="SMOOTHSTEP")
-    small = g.voronoi(vw, cs / 3.0, "DISTANCE_TO_EDGE")
-    hair = g.m("MULTIPLY", g.mr(_sock(small.outputs, "Distance"), 0.0, width * 0.5, 1.0, 0.0,
-                                interp="SMOOTHSTEP"), 0.35)
-    heat_var = g.mr(g.fac(g.noise(v, cs * 1.5, detail=3.0, rough=0.5)), 0.3, 0.7, 0.35, 1.0)
-    heat = g.m("MULTIPLY", g.wsum((crack, 0.55), (core, 0.45), (hair, 1.0)), heat_var, clamp=True)
-    glow = g.ramp(heat, [(0.0, (0.30, 0.012, 0.0)), (0.55, (0.85, 0.10, 0.004)),
-                         (1.0, (1.0, 0.30, 0.02))])
+    w_var = g.mr(g.fac(g.noise(v, cs * 0.6, detail=3.0, rough=0.5)), 0.3, 0.7, 0.35 * width, 1.25 * width)
+    crack = g.mr(d, 0.0, w_var, 1.0, 0.0, interp="SMOOTHSTEP")
+    core = g.mr(d, 0.0, g.m("MULTIPLY", w_var, 0.35), 1.0, 0.0, interp="SMOOTHSTEP")
+    # Secondary hairline cracks on a finer, differently warped lattice, in branching patches.
+    vw2 = g.v("ADD", vw, g.v("SCALE", g.v("SUBTRACT", warp_b, (0.5, 0.5, 0.5)), scale=cs * 0.5))
+    small = g.voronoi(vw2, cs / 2.7, "DISTANCE_TO_EDGE")
+    patches = g.mr(g.fac(g.noise(v, cs * 0.9, detail=2.0, rough=0.5)), 0.42, 0.62)
+    hair = g.m("MULTIPLY", g.mr(_sock(small.outputs, "Distance"), 0.0, width * 0.3, 1.0, 0.0,
+                                interp="SMOOTHSTEP"), g.m("MULTIPLY", patches, 0.45))
+    heat_var = g.mr(g.fac(g.noise(v, cs * 1.5, detail=3.0, rough=0.5)), 0.3, 0.7, 0.4, 1.0)
+    heat = g.m("MULTIPLY", g.wsum((crack, 0.5), (core, 0.5), (hair, 1.0)), heat_var, clamp=True)
+    # Deep crimson -> molten orange -> hot amber; strength stays low enough that AgX keeps hue.
+    glow = g.ramp(heat, [(0.0, (0.85, 0.02, 0.0)), (0.55, (1.0, 0.22, 0.01)),
+                         (1.0, (1.0, 0.48, 0.04))])
     plate_r = g.mr(g.fac(g.noise(v, cs * 0.5, detail=3.0, rough=0.5)), 0.3, 0.7, rlo, rhi)
     crack_any = g.m("MAXIMUM", crack, hair)
-    rough = g.mixf(crack_any, plate_r, 0.75)
+    # Only the crusted crack cores go rough; the soft glow tail must not haze the glass plates.
+    rough = g.mixf(g.mr(crack_any, 0.3, 0.9), plate_r, 0.75)
     col = g.mixc(crack_any, P["base_color"], (0.03, 0.02, 0.017))
-    ripple = g.fac(g.noise(v, cs * 0.15, detail=2.0, rough=0.4))
-    n_micro = g.bump(ripple, 0.15, 0.001)
+    # Subtle conchoidal (shell-fracture) ripples on the glassy plates.
+    conch = g.fac(g.noise(v, cs * 0.3, detail=2.0, rough=0.4, distortion=0.6))
+    n_micro = g.bump(conch, 0.08, 0.002)
     height = g.m("SUBTRACT", 0.0, crack_any)
     normal = g.bump(height, 0.6, 0.004, normal=n_micro)
     strength = g.m("MULTIPLY", heat, float(P["emission_strength"]))
+    coat = float(P["coat_weight"])
     g.set(bsdf, "Base Color", col)
     g.set(bsdf, "Roughness", rough)
-    g.set(bsdf, "IOR", 1.49)
+    g.set(bsdf, "IOR", 1.52)
+    g.set(bsdf, "Coat Weight", coat)
+    g.set(bsdf, "Coat Roughness", 0.03)
+    g.set(bsdf, "Coat IOR", 1.52)
     g.set(bsdf, "Emission Color", glow)
     g.set(bsdf, "Emission Strength", strength)
     g.set(bsdf, "Normal", normal)
     return {"vector": v, "base_color": col, "roughness": rough, "height": height, "normal": normal,
             "emission": glow, "emission_strength": strength,
-            "masks": {"crack": crack_any, "heat": heat}}
+            "masks": {"crack": crack_any, "heat": heat, "hairline": hair}}
 
 
 def _b_uv_dot_grid(g, bsdf, P):
@@ -1085,7 +1108,8 @@ _PATTERNS = {
         "base_color": (0.56, 0.57, 0.58), "roughness": 0.24, "scale_m": 0.0015,
         "anisotropy": 0.65, "brush_axis": "X", "tarnish": 0.35}),
     "anodized_grain": (_b_anodized_grain, {
-        "base_color": (0.20, 0.21, 0.23), "roughness": 0.38, "scale_m": 0.0004}),
+        "base_color": (0.20, 0.21, 0.23), "roughness": 0.28, "scale_m": 0.00035,
+        "bump_strength": 0.012}),
     "ceramic_glaze": (_b_ceramic_glaze, {
         "base_color": (0.027, 0.107, 0.233), "roughness": 0.10, "coat_weight": 1.0,
         "scale_m": 0.006, "speckle_color": (0.007, 0.006, 0.005), "speckle_density": 0.18}),
@@ -1108,8 +1132,9 @@ _PATTERNS = {
         "roughness": 0.32, "ior": 1.5, "thin_wall": False, "tint": (0.92, 0.95, 0.95),
         "scale_m": 0.0004}),
     "obsidian_magma": (_b_obsidian_magma, {
-        "crack_scale_m": 0.12, "crack_width": 0.06, "emission_strength": 4.0,
-        "obsidian_roughness": (0.04, 0.14), "base_color": (0.012, 0.012, 0.014)}),
+        "crack_scale_m": 0.12, "crack_width": 0.06, "emission_strength": 2.8,
+        "obsidian_roughness": (0.03, 0.08), "base_color": (0.003, 0.003, 0.004),
+        "coat_weight": 0.85}),
     "uv_dot_grid": (_b_uv_dot_grid, {
         "coords": "UV", "base_color": (0.80, 0.79, 0.76), "dot_color": "#1d3f9b",
         "repeat_u": 12.0, "repeat_v": 12.0, "dot_radius": 0.28, "coat_weight": 1.0,

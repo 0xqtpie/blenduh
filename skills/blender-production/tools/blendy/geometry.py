@@ -224,9 +224,13 @@ def _drop_chart_layer(bm) -> None:
 # A wrap strip uses ONE u-scale for every ring, so a ring whose circumference differs from the
 # reference by a factor c is stretched by exactly c (conformal K = area stretch = c). Rows are
 # therefore grouped into contiguous bands whose circumferences stay within _BAND_RATIO; each
-# band gets its own u-scale (geometric mean of its extremes -> worst K = sqrt(_BAND_RATIO)
-# = 1.3) at the shared metric texel density. Profiles that already fit stay ONE seamless strip.
-_BAND_RATIO = 1.69
+# band gets its own u-scale (geometric mean of its extremes) at ONE global physical texel
+# density (u and v both in metres, then a single uniform layout scale), so a UV-grid square is
+# the same physical size on belly, neck and foot: |du/circumference / dv/meridian - 1| <=
+# sqrt(_BAND_RATIO) - 1 = 10 % anywhere, and the size step across a band seam <= 21 %
+# (v1 used 1.69: +/-30 % inside a band and visible 69 % jumps between bands).
+# Profiles that already fit stay ONE seamless strip.
+_BAND_RATIO = 1.21
 _BAND_CHART_BASE = 3  # chart ids: 0 = widest band, 1/2 = caps, 3.. = other bands
 
 
@@ -606,7 +610,8 @@ def _revolve(bm, uvl, prof, sharp, N: int, closed_loop: bool = False, cap_start:
     Charts: 0 = wrap strip (``u`` = circumference, ``v`` = profile arc length), 1/2 = planar
     pole/cap islands (cap faces + adjacent near-flat rows, right-handed by their normal).
     When the strip's ring circumferences vary by more than ``_BAND_RATIO`` it is split into
-    radius bands (charts 0 = widest, 3..) so the angle/area stretch stays <= ~1.3.
+    radius bands (charts 0 = widest, 3..) at one global metres-per-UV scale, so the angle /
+    area stretch stays <= ~1.1 and UV-grid squares keep the same physical size on every band.
     """
     prof = np.array(prof, dtype=np.float64)
     sharp = np.array(sharp, dtype=bool)
@@ -1272,14 +1277,14 @@ def lathe(name: str, profile_rz, segments: int = 64, interpolate: str = "CATMULL
     info = _revolve(bm, uvl, pts, sharp, max(3, int(segments)), closed_loop=closed_loop,
                     cap_start=bool(cap_bottom) and t <= 0, cap_end=bool(cap_top) and t <= 0,
                     smooth=smooth)
-    _finish_uvs(bm, uvl, uv_fit)
+    uv_per_m = _finish_uvs(bm, uvl, uv_fit)
     obj = _new_object(name, bm, collection, "lathe")
     obj["blendy_uv_authored"] = True
     obj["blendy_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
     obj["blendy_params"] = {"segments": info["segments"], "rings": info["rings"],
                             "thickness": t, "closed_loop": closed_loop,
                             "start_cap": info["start_cap"] or "", "end_cap": info["end_cap"] or "",
-                            "uv_bands": info["uv_bands"]}
+                            "uv_bands": info["uv_bands"], "uv_units_per_m": float(uv_per_m)}
     return obj
 
 
@@ -1292,8 +1297,9 @@ def loft(name: str, rings, cyclic_u: bool = True, cyclic_v: bool = False, cap_en
     ``cap_ends`` closes both ends (pure-quad grid caps when ring size % 4 == 0, else ngons).
     Faces are wound outward (rings are reversed automatically if needed). UVs: ``u`` = per-ring
     perimeter fraction (seam closes at 1.0), ``v`` = surface arc length between rings / mean
-    perimeter (true aspect); rings whose perimeters differ by more than 1.69x go to separate
-    bands (own u-scale, shared texel density) so stretch stays <= ~1.3. ``subdiv_levels > 0`` adds a Subdivision Surface modifier.
+    perimeter (true aspect); rings whose perimeters differ by more than 1.21x go to separate
+    bands (own u-scale, ONE global metres-per-UV texel density) so stretch stays <= ~1.1 and
+    a UV-grid square is the same physical size on every band. ``subdiv_levels > 0`` adds a Subdivision Surface modifier.
     """
     try:
         R = np.array([np.asarray(r, dtype=np.float64) for r in rings])
@@ -1364,7 +1370,7 @@ def loft(name: str, rings, cyclic_u: bool = True, cyclic_v: bool = False, cap_en
             _planar_uv(uvl, faces, _mean_normal(faces), ctr)
             _tag(bm, faces, cid)
     bm.normal_update()
-    _finish_uvs(bm, uvl, uv_fit)
+    uv_per_m = _finish_uvs(bm, uvl, uv_fit)
     obj = _new_object(name, bm, collection, "loft")
     if int(subdiv_levels) > 0:
         mod = obj.modifiers.new("Subdivision", "SUBSURF")
@@ -1375,7 +1381,7 @@ def loft(name: str, rings, cyclic_u: bool = True, cyclic_v: bool = False, cap_en
     obj["blendy_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
     obj["blendy_params"] = {"rings": nr, "ring_points": M, "cyclic_u": bool(cyclic_u),
                             "cyclic_v": bool(cyclic_v), "cap_ends": bool(cap_ends),
-                            "uv_bands": len(bands)}
+                            "uv_bands": len(bands), "uv_units_per_m": float(uv_per_m)}
     return obj
 
 

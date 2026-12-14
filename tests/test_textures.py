@@ -272,6 +272,35 @@ with warnings.catch_warnings(record=True) as caught:
     check("obsidian_magma: DISTANCE_TO_EDGE fissures drive emission",
           vor_modes == {"DISTANCE_TO_EDGE"} and b.inputs["Emission Color"].is_linked
           and b.inputs["Emission Strength"].is_linked)
+    # v1.1: domain-warped, jagged, branching fissures (v1 raw Voronoi read as soccer-ball cells).
+    mag_tree = built["obsidian_magma"][0].node_tree
+    vors = [n for n in mag_tree.nodes if n.bl_idname == "ShaderNodeTexVoronoi"]
+    vmix = [n for n in mag_tree.nodes if n.bl_idname == "ShaderNodeMix" and n.data_type == "VECTOR"]
+    warp_noise = [n for n in mag_tree.nodes if n.bl_idname == "ShaderNodeTexNoise"
+                  and abs(n.inputs["Detail"].default_value - 6.0) < 1e-6
+                  and abs(n.inputs["Roughness"].default_value - 0.65) < 1e-6]
+    check("obsidian_magma: 2-layer fBm warp (detail 6, roughness 0.65) via a VECTOR Mix",
+          len(warp_noise) >= 2 and len(vmix) == 1
+          and {n.name for n in warp_noise} <= {u.name for u in upstream(C.mix_socket(vmix[0], "A"))}
+          | {u.name for u in upstream(C.mix_socket(vmix[0], "B"))}
+          and all(any(u.bl_idname == "ShaderNodeMix" and u.data_type == "VECTOR" for u in upstream(v.inputs["Vector"]))
+                  for v in vors), f"{len(warp_noise)} warp noises, {len(vmix)} vector mixes")
+    check("obsidian_magma: coarse fissures + finer hairline lattice", len(vors) == 2
+          and len({round(v.inputs["Scale"].default_value, 4) for v in vors}) == 2)
+    ramp = next(n for n in mag_tree.nodes if n.bl_idname == "ShaderNodeValToRGB")
+    els = [tuple(round(c, 3) for c in e.color[:3]) for e in ramp.color_ramp.elements]
+    check("obsidian_magma: crimson -> molten orange -> amber ramp",
+          els == [(0.85, 0.02, 0.0), (1.0, 0.22, 0.01), (1.0, 0.48, 0.04)], str(els))
+    check("obsidian_magma: jet-black coated glass, emission 2.8",
+          T.pattern_params("obsidian_magma")["emission_strength"] == 2.8
+          and max(T.pattern_params("obsidian_magma")["base_color"]) <= 0.004
+          and abs(b.inputs["IOR"].default_value - 1.52) < 1e-6 and abs(b.inputs["Coat Weight"].default_value - 0.85) < 1e-6)
+    an_tree = built["anodized_grain"][0].node_tree
+    an_bump = [n for n in an_tree.nodes if n.bl_idname == "ShaderNodeBump"]
+    ap = T.pattern_params("anodized_grain")
+    check("anodized_grain: fine 0.35 mm bead, bump 0.012, satin roughness 0.28",
+          ap["scale_m"] == 0.00035 and ap["bump_strength"] == 0.012 and ap["roughness"] == 0.28
+          and len(an_bump) == 1 and abs(an_bump[0].inputs["Strength"].default_value - 0.012) < 1e-6)
     uv_tree = built["uv_dot_grid"][0].node_tree
     check("uv_dot_grid: UV-space coordinates",
           any(n.bl_idname == "ShaderNodeTexCoord" and n.outputs["UV"].is_linked for n in uv_tree.nodes))
@@ -484,8 +513,12 @@ with warnings.catch_warnings(record=True) as caught:
                   float(vals.min()) <= 0.06 and float(vals.max()) >= 0.82,
                   f"min {vals.min():.3f} max {vals.max():.3f}")
         if name == "obsidian_magma":
-            check("obsidian_magma: glossy plates (roughness 0.04-0.14)",
-                  0.03 <= float(np.percentile(vals, 5)) and float(np.percentile(vals, 40)) <= 0.15)
+            check("obsidian_magma: glossy plates (roughness 0.03-0.08)",
+                  0.029 <= float(np.percentile(vals, 5)) and float(np.percentile(vals, 40)) <= 0.085,
+                  f"p5 {np.percentile(vals, 5):.3f} p40 {np.percentile(vals, 40):.3f}")
+        if name == "anodized_grain":
+            check("anodized_grain: smooth satin band (roughness p1..p99 inside 0.24-0.33)",
+                  lo >= 0.239 and hi <= 0.331 and hi - lo < 0.09, f"p1 {lo:.3f} p99 {hi:.3f}")
 
     print("== 8. edge wear in Cycles AND EEVEE, dust on up-facing surfaces")
     m_mask = bpy.data.materials.new("T_wear_probe")

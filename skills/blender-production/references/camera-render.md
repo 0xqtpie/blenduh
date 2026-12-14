@@ -63,10 +63,12 @@ B.new_scene(engine="CYCLES", quality="review")        # wipes factory scene, met
 B.render("out/draft.png", quality="draft")            # + hero mask + analyze_render_image verdict
 B.render("out/clay.png", clay=True)                    # neutral material_override, restored after
 B.review("out/pass1", clay=True)                       # stage 1: form, light, framing
-B.review("out/pass2", include_uv=True)                 # stage 2+: materials (include_motion=True for anim)
+B.review("out/pass2")                                  # stage 2+: materials (include_motion=True for anim)
 B.deliver("out/final")                                 # final.png 1920x1080/128, scene.blend, deliver_report.json
 ```
 
+- **UV gating:** `review` / `deliver` run UV FAIL gates only on hero meshes whose materials sample UVs (Image Texture, Texture Coordinate `UV`, UV Map, tangent-space normal map) or are tagged `obj["blendy_require_uv"] = True`. Object-space procedural parts (every `B.material` preset by default) are skipped and listed in `report["audits"]["uv_skipped_object_space"]`; `include_uv=True` audits every hero mesh.
+- **Volumes in CLAY / masks:** volume-only objects (a `VOLUME` object, `obj["blendy_volume"] = True`, or a mesh whose materials have a linked Volume and no Surface) are hidden in clay renders, the CLAY panel and `render_hero_mask`, so mist cubes never become opaque blocks or zero the hero mask.
 - **`review` sheet:** HERO (scene camera) · CLAY (same camera, neutral override) · DETAIL (100 mm close-up on the top-front edge, DOF off) · OVERVIEW (35 mm, 55° elevation, for grounding and scale). It runs every audit, writes `report.json` with `accepted: False`, and prints a ≤ 15-line verdict. The token appears only in the image.
 - CLI: `blender_cli.py review scene.blend --out DIR [--clay] [--include-uv] [--include-motion]`, `blender_cli.py accept DIR TOKEN --defects "1. ...; 2. ...; 3. ..."`, `blender_cli.py deliver scene.blend --out DIR [--mp4]` (exits 2 on any FAIL).
 - Image codes: `IMG_SUBJECT_DARK` / `IMG_SUBJECT_BRIGHT` (hero p50 outside 0.14–0.72), `IMG_HIGHLIGHTS_CLIPPED` (> 3.5%), `IMG_SHADOWS_CRUSHED` (> 15%), `IMG_HERO_CROPPED`, `IMG_HERO_TOO_SMALL`, `IMG_LOW_CONTRAST`, `IMG_FLAT_SILHOUETTE`, `IMG_SATURATED_HIGHLIGHTS`, `IMG_BLANK`.

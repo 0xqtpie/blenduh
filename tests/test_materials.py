@@ -169,9 +169,10 @@ with warnings.catch_warnings(record=True) as caught:
         if cls == "metal":
             ok = ok and met == 1.0 and max(base[:3]) <= 1.0 and bsdf.inputs["Specular Tint"].default_value[0] < 1.0
         elif cls in ("dielectric", "emissive"):
-            ok = ok and met == 0.0 and 0.02 - 1e-6 <= lum(base) <= 0.85 + 1e-6
+            floor = spec.get("albedo_floor", 0.02)  # obsidian_magma: jet-black volcanic glass
+            ok = ok and met == 0.0 and floor - 1e-6 <= lum(base) <= 0.85 + 1e-6
         if cls == "glass":
-            ok = ok and mat.use_raytrace_refraction and bsdf.inputs["Transmission Weight"].default_value == 1.0
+            ok = ok and mat.use_raytrace_refraction and bsdf.inputs["Transmission Weight"].default_value >= 0.95
         if cls == "emissive":
             es = bsdf.inputs["Emission Strength"]
             ok = ok and (es.is_linked or es.default_value > 0.0)
@@ -429,8 +430,19 @@ with warnings.catch_warnings(record=True) as caught:
     rig = B.light_rig("dramatic_rim", subject=[ha, hb])
     linked = [o for o in rig["lights"] if o.light_linking.receiver_collection is not None]
     wbg = [n for n in bpy.context.scene.world.node_tree.nodes if n.bl_idname == "ShaderNodeBackground"][0]
-    check("dramatic_rim: 2 hero-linked rims + dark world 0.04", len(linked) == 2
-          and 0.035 < lum(wbg.inputs["Color"].default_value) < 0.05)
+    wl = lum(wbg.inputs["Color"].default_value) * wbg.inputs["Strength"].default_value
+    check("dramatic_rim: 2 hero-linked rims + low-key world (strength 0.015)", len(linked) == 2
+          and abs(wbg.inputs["Strength"].default_value - 0.015) < 1e-6 and wl < 0.02, f"world lum {wl:.4f}")
+    rims = {o.name: o for o in linked}
+    geo_ok = True
+    for o in linked:
+        off = o.location - Vector(rig["center"])
+        az_ = math.degrees(math.atan2(-off.x, -off.y))
+        el_ = math.degrees(math.atan2(off.z, math.hypot(off.x, off.y)))
+        geo_ok = geo_ok and abs(abs(az_) - 130.0) < 0.5 and 20.0 <= el_ <= 35.0 \
+            and abs(math.degrees(o.data.spread) - 45.0) < 1e-3
+    check("dramatic_rim: narrow grazing strips at azimuth +/-130, elevation 20-35, spread 45", geo_ok,
+          str(sorted(rims)))
     check("dramatic_rim: warm/cool split (teal RGB vs 2200 K)",
           any(not o.data.use_temperature and o.data.color[2] > o.data.color[0] for o in linked)
           and any(o.data.use_temperature and o.data.temperature == 2200 for o in linked))
@@ -446,14 +458,14 @@ with warnings.catch_warnings(record=True) as caught:
     # skies
     for preset, el, expo, extra in (("daylight_arch", 48.0, -4.3, {}),
                                     ("golden_hour", 5.0, -3.0, {"aerosol_density": 3.0}),
-                                    ("blue_hour", -3.0, 2.0, {"ozone_density": 1.6, "air_density": 1.2})):
+                                    ("blue_hour", -5.5, 0.6, {"ozone_density": 2.2, "air_density": 1.2})):
         rig = B.light_rig(preset, subject=[ha, hb], exposure_offset=0.5)
         sky = rig["sky"]
         ok = sky.sky_type == "MULTIPLE_SCATTERING" and abs(math.degrees(sky.sun_elevation) - el) < 1e-4
         ok = ok and abs(bpy.context.scene.view_settings.exposure - (expo + 0.5)) < 1e-5
         ok = ok and all(abs(getattr(sky, a) - v) < 1e-6 for a, v in extra.items())
         ok = ok and not hasattr(sky, "dust_density") and not rig["lights"]
-        check(f"{preset}: MULTIPLE_SCATTERING sun {el:+.0f} deg, exposure {expo:+.1f}+offset", ok,
+        check(f"{preset}: MULTIPLE_SCATTERING sun {el:+.1f} deg, exposure {expo:+.1f}+offset", ok,
               f"type={sky.sky_type} exp={bpy.context.scene.view_settings.exposure:+.2f}")
     check("golden_hour render is warm (R > B)", renders["golden_hour"]["rgb"][0] > renders["golden_hour"]["rgb"][2])
     check("blue_hour render is blue (B > R)", renders["blue_hour"]["rgb"][2] > renders["blue_hour"]["rgb"][0])
@@ -566,9 +578,11 @@ with warnings.catch_warnings(record=True) as caught:
     check("catches mid metallic", any(f["code"] == "MAT_MID_METALLIC" for f in B.audit_materials([semi])["fails"]))
 
     pane = plane("GlassPane", (5, 0, 0.5))
-    B.material(pane, "clear_glass", name="PaneGlass")
+    B.material(pane, "clear_glass", name="PaneGlass", thin_wall=False)
     v = B.audit_materials([pane])
-    check("catches zero-thickness glass", any(f["code"] == "MAT_ZERO_THICK_GLASS" for f in v["fails"]))
+    check("catches zero-thickness (solid, non-thin-wall) glass", any(f["code"] == "MAT_ZERO_THICK_GLASS" for f in v["fails"]))
+    B.material(pane, "clear_glass", name="PaneGlass")
+    check("clear_glass defaults to thin-wall glazing (a plane passes)", B.audit_materials([pane])["ok"])
     B.material(pane, "clear_glass", name="PaneGlass", thin_wall=True)
     check("thin_wall=True glass on a plane passes", B.audit_materials([pane])["ok"])
     sol = pane.modifiers.new("Solid", "SOLIDIFY")
@@ -636,7 +650,7 @@ with warnings.catch_warnings(record=True) as caught:
     v = B.audit_lighting()
     check("midday sky at 0 EV -> LIGHT_EXPOSURE_SKY", any(w["code"] == "LIGHT_EXPOSURE_SKY" for w in v["warns"]))
     B.light_rig("blue_hour", subject=hs)
-    check("blue_hour +2 EV passes", B.audit_lighting()["ok"] and not B.audit_lighting()["warns"])
+    check("blue_hour +0.6 EV passes", B.audit_lighting()["ok"] and not B.audit_lighting()["warns"])
     for preset in B.LIGHT_RIG_PRESETS:
         B.light_rig(preset, subject=hs)
         vv = B.audit_lighting(subject=hs)
@@ -670,6 +684,172 @@ with warnings.catch_warnings(record=True) as caught:
                                                 for n in coll.keys()))
     sub = B.render_calibration_sheet(["mirror_chrome", "clear_glass"], os.path.join(OUT, "calib_subset.png"))
     check("subset sheet", len(sub["tiles"]) == 2 and os.path.isfile(sub["path"]))
+
+    # ------------------------------------------------------------------
+    print("== 11. v1.1 calibration regressions (blind A/B eval)")
+
+    def region_lum(img, sel):
+        px = img[..., :3][sel]
+        return lum((px[:, 0], px[:, 1], px[:, 2])) if px.size else np.zeros(1)
+
+    # 11a. dramatic_rim on a glossy black obsidian sphere: dark centre, sculpted silhouette rims.
+    B.new_scene(engine="CYCLES", quality="draft")
+    ball = uv_sphere("ObsidianBall", (0, 0, 0.5), 0.5)
+    B.material(ball, "obsidian_gloss")
+    B.backdrop("sweep", subject=ball)
+    cam = add_camera(target=(0, 0, 0.5), loc=(0, -3.0, 0.9), lens=50.0)
+    B.light_rig("dramatic_rim", subject=ball)
+    st = render_stats(os.path.join(OUT, "v11_dramatic_rim_obsidian.png"), res=(320, 320), samples=32)
+    hm = B.render_hero_mask(os.path.join(OUT, "v11_dramatic_rim_mask.png"), targets=[ball], camera=cam,
+                            resolution=(320, 320)) > 0.5
+    ys, xs = np.nonzero(hm)
+    cy_, cx_ = ys.mean(), xs.mean()
+    rad = math.sqrt(hm.sum() / math.pi)
+    dist = np.hypot(*np.meshgrid(np.arange(320) - cx_, np.arange(320) - cy_)[::-1])
+    hero_l = st["lum"][hm]
+    centre_l = st["lum"][hm & (dist < 0.5 * rad)]
+    edge_l = st["lum"][hm & (dist > 0.8 * rad)]
+    h50, c95, e99 = (float(np.percentile(hero_l, 50)), float(np.percentile(centre_l, 95)),
+                     float(np.percentile(edge_l, 99)))
+    print(f"     dramatic_rim obsidian: hero p50 {h50:.3f} centre p95 {c95:.3f} rim p99 {e99:.3f}")
+    check("dramatic_rim: glossy black sphere stays dark (hero p50 < 0.15)", h50 < 0.15, f"p50={h50:.3f}")
+    check("dramatic_rim: jet-black centre (no pale panel reflection, centre p95 < 0.12)", c95 < 0.12,
+          f"centre p95={c95:.3f}")
+    check("dramatic_rim: sculpted specular rims on the silhouette (rim p99 > 3x centre p95)",
+          e99 > 0.25 and e99 > 3.0 * c95, f"rim p99={e99:.3f}")
+    check("dramatic_rim: audit_lighting ok", B.audit_lighting(subject=ball)["ok"])
+
+    # 11b. blue_hour: deep moody twilight, warm practicals read amber against it.
+    B.new_scene(engine="CYCLES", quality="draft")
+    house = cube("HouseProxy", (0, 0, 0.5), 1.0)
+    B.material(house, "matte_plaster")
+    win = plane("WindowGlow", (0, -0.501, 0.55))
+    win.rotation_euler = (math.radians(90), 0, 0)
+    win.scale = (0.5, 0.4, 1.0)
+    B.material(win, "emissive", temp_k=2700, strength=1.5)  # interior glow seen through a window
+    B.backdrop("ground", color="#5a5a58", subject=[house])
+    cam = add_camera(target=(0, 0, 1.3), loc=(0.8, -5.0, 0.9), lens=28.0)
+    rig = B.light_rig("blue_hour", subject=[house])
+    bh = (math.degrees(rig["sky"].sun_elevation), rig["sky"].ozone_density, rig["exposure"])  # node freed on rerun
+    st_new = render_stats(os.path.join(OUT, "v11_blue_hour.png"), res=(320, 180), samples=16)
+    wm = B.render_hero_mask(os.path.join(OUT, "v11_blue_hour_window.png"), targets=[win], camera=cam,
+                            resolution=(320, 180)) > 0.5
+    sky_sel = np.zeros((180, 320), bool)
+    sky_sel[:40, :] = True
+    sky_rgb = st_new["img"][..., :3][sky_sel].mean(axis=0)
+    sky_l = float(np.median(region_lum(st_new["img"], sky_sel)))
+    win_rgb = st_new["img"][..., :3][wm].mean(axis=0)
+    # v1 recipe for comparison: sun -3 deg at +2.0 EV (read as a bright daytime-cyan sky).
+    B.light_rig("blue_hour", subject=[house], sun_elevation_deg=-3.0, exposure_offset=1.4)
+    st_old = render_stats(os.path.join(OUT, "v11_blue_hour_v1.png"), res=(320, 180), samples=16)
+    sky_old_l = float(np.median(region_lum(st_old["img"], sky_sel)))
+    win_old = st_old["img"][..., :3][wm].mean(axis=0)
+
+    def sat(rgb):
+        return float((max(rgb) - min(rgb)) / max(max(rgb), 1e-6))
+
+    print(f"     blue_hour sky sRGB {np.round(sky_rgb, 3)} lum p50 {sky_l:.3f} (v1 recipe {sky_old_l:.3f}); "
+          f"window sRGB {np.round(win_rgb, 3)} sat {sat(win_rgb):.2f} (v1 {np.round(win_old, 3)} sat {sat(win_old):.2f})")
+    check("blue_hour: sun -5.5 deg, ozone 2.2, exposure +0.6", abs(bh[0] + 5.5) < 1e-4
+          and abs(bh[1] - 2.2) < 1e-6 and abs(bh[2] - 0.6) < 1e-6, str(bh))
+    check("blue_hour: sky is deep twilight blue (B > 1.4 R, B > G)",
+          sky_rgb[2] > 1.4 * sky_rgb[0] and sky_rgb[2] > sky_rgb[1], str(np.round(sky_rgb, 3)))
+    check("blue_hour: sky stays moody dark (lum p50 0.03..0.32)", 0.03 < sky_l < 0.32, f"{sky_l:.3f}")
+    check("blue_hour: at least ~1 stop darker than the v1 daytime-cyan recipe", sky_l < 0.7 * sky_old_l,
+          f"{sky_l:.3f} vs v1 {sky_old_l:.3f}")
+    check("blue_hour: 2700 K practical stays tungsten-amber (R > G > B), >= 1.6x the v1 saturation",
+          win_rgb[0] > win_rgb[1] > win_rgb[2] and sat(win_rgb) > max(0.15, 1.6 * sat(win_old)),
+          f"{np.round(win_rgb, 3)} sat {sat(win_rgb):.2f} vs v1 {sat(win_old):.2f}")
+
+    # 11c. clear_glass: architectural glazing that passes shadow rays.
+    g = B.create_material("V11_Glass", "clear_glass")
+    gb = M._principled_of(g)
+    gt = g.node_tree
+    g_out = next(n for n in gt.nodes if n.bl_idname == "ShaderNodeOutputMaterial" and n.is_active_output)
+    mix = g_out.inputs["Surface"].links[0].from_node
+    check("clear_glass: Roughness 0.012, IOR 1.48, Transmission 0.96, Thin Wall, raytrace refraction",
+          abs(gb.inputs["Roughness"].default_value - 0.012) < 1e-4 and abs(gb.inputs["IOR"].default_value - 1.48) < 1e-6
+          and abs(gb.inputs["Transmission Weight"].default_value - 0.96) < 1e-6
+          and gb.inputs["Thin Wall"].default_value is True and g.use_raytrace_refraction and g.thickness_mode == "SLAB")
+    check("clear_glass: Mix(Is Shadow Ray: Principled | Transparent BSDF) -> Surface",
+          mix.bl_idname == "ShaderNodeMixShader"
+          and mix.inputs["Fac"].links[0].from_socket.name == "Is Shadow Ray"
+          and mix.inputs[1].links[0].from_node == gb
+          and mix.inputs[2].links[0].from_node.bl_idname == "ShaderNodeBsdfTransparent"
+          and M._principled_of(g) == gb)
+    g_off = B.create_material("V11_GlassNoShadow", "clear_glass", shadow_transparent=False)
+    check("shadow_transparent=False -> plain Principled glass",
+          not any(n.bl_idname == "ShaderNodeMixShader" for n in g_off.node_tree.nodes))
+    g2 = B.create_material("V11_Glass", "clear_glass")  # rebuild in place: one mix, never stacked
+    check("clear_glass rebuild keeps exactly one shadow mix",
+          sum(n.bl_idname == "ShaderNodeMixShader" for n in g2.node_tree.nodes) == 1)
+
+    B.new_scene(engine="CYCLES", quality="draft")
+    M._world_flat(sc, (0.0, 0.0, 0.0), 0.0)
+    ground = plane("GlassGround", (0, 0, 0))
+    ground.scale = (4, 4, 1)
+    B.material(ground, "matte_plaster")
+    pane = plane("GlassPane", (0, 0, 0.4))
+    pane.visible_camera = False
+    # A small interior lamp above the glazing (the terrace light-pool case). A sun is not a fair
+    # probe: its disc is as wide as the glass lobe, so Cycles BSDF-samples caustics through it.
+    lamp = bpy.data.objects.new("V11Lamp", bpy.data.lights.new("V11Lamp", "POINT"))
+    lamp.data.energy = 250.0
+    lamp.data.shadow_soft_size = 0.03
+    lamp.location = (0.0, 0.0, 1.6)
+    B.link_to_collection(lamp, "LIGHTS")
+    cam = add_camera(target=(0, 0, 0), loc=(0, -0.001, 3.0), lens=50.0)
+    cam.data.type = "ORTHO"
+    cam.data.ortho_scale = 3.0
+
+    def pane_ratio(mat_name, ref=None, **kw):
+        B.material(pane, "clear_glass", name=mat_name, **kw)
+        s_ = render_stats(os.path.join(OUT, f"v11_{mat_name}.png"), res=(160, 160), samples=16)
+        c = s_["lum"][62:98, 62:98].mean()          # under the 1 m pane (centre 0.7 m)
+        if ref is None:
+            return float(c)
+        return float(c / max(ref, 1e-6))
+
+    pane.hide_render = True
+    open_l = pane_ratio("V11_PaneHidden")  # same lamp, no pane at all
+    pane.hide_render = False
+    r_on = pane_ratio("V11_PaneShadowRays", ref=open_l)
+    # v1 defaults: solid (non-thin-wall) glass, no shadow mix -> the pane shadows the terrace.
+    r_v1 = pane_ratio("V11_PaneV1", ref=open_l, thin_wall=False, shadow_transparent=False)
+    # The shadow mix alone (on solid glass, where Cycles itself blocks shadow rays) lets light through.
+    r_mix = pane_ratio("V11_PaneSolidMix", ref=open_l, thin_wall=False)
+    print(f"     clear_glass lamp light under pane / no pane: v1.1 {r_on:.3f}, v1 defaults {r_v1:.3f}, "
+          f"solid+shadow mix {r_mix:.3f}")
+    check("clear_glass: lamp light pools through the pane (80-112% of no pane; pane interreflection)",
+          0.8 < r_on < 1.12, f"{r_on:.3f}")
+    check("control: v1 defaults (solid glass, no shadow mix) pass measurably less light (>= 15 pts)",
+          r_v1 < r_on - 0.15, f"{r_v1:.3f} vs {r_on:.3f}")
+    check("Is Shadow Ray mix passes light even through solid glass", r_mix > 0.8, f"{r_mix:.3f}")
+
+    # 11d. rubber_translucent / obsidian_magma / anodized_aluminum calibration values.
+    rt = B.create_material("V11_Silicone", "rubber_translucent")
+    rb = M._principled_of(rt)
+    bc = rb.inputs["Base Color"].default_value
+    rr = tuple(rt["blendy_roughness_range"])
+    check("rubber_translucent: smoky silicone (0.14, 0.15, 0.17), SSS 0.65 @ 8 mm, roughness 0.42",
+          max(abs(a - b) for a, b in zip(bc[:3], (0.14, 0.15, 0.17))) < 1e-4
+          and abs(rb.inputs["Subsurface Weight"].default_value - 0.65) < 1e-6
+          and abs(rb.inputs["Subsurface Scale"].default_value - 0.008) < 1e-6
+          and abs(0.5 * (rr[0] + rr[1]) - 0.42) < 1e-6 and lum(bc) < 0.2, f"{tuple(round(c, 3) for c in bc[:3])}")
+    mg = B.create_material("V11_Magma", "obsidian_magma")
+    mb = M._principled_of(mg)
+    es_src = mb.inputs["Emission Strength"].links[0].from_node
+    check("obsidian_magma: jet-black glass (albedo < 0.005), IOR 1.52, coat 0.85 @ 0.03, emission 2.8",
+          lum(mb.inputs["Base Color"].default_value) < 0.005 and abs(mb.inputs["IOR"].default_value - 1.52) < 1e-6
+          and abs(mb.inputs["Coat Weight"].default_value - 0.85) < 1e-6
+          and abs(mb.inputs["Coat Roughness"].default_value - 0.03) < 1e-6
+          and es_src.bl_idname == "ShaderNodeMath" and abs(es_src.inputs[1].default_value - 2.8) < 1e-6
+          and tuple(mg["blendy_roughness_range"]) == (0.03, 0.08))
+    an = B.create_material("V11_Anodized", "anodized_aluminum")
+    bumps = [n for n in an.node_tree.nodes if n.bl_idname == "ShaderNodeBump"]
+    check("anodized_aluminum: satin band 0.24-0.33, bump 0.012",
+          abs(0.5 * sum(an["blendy_roughness_range"]) - 0.28) < 1e-6
+          and bumps and all(abs(b.inputs["Strength"].default_value - 0.012) < 1e-6 for b in bumps))
 
     other = [w for w in caught]
 

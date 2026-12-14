@@ -11,6 +11,7 @@ Framing is verified independently with ``bpy_extras.object_utils.world_to_camera
 
 import contextlib
 import importlib.util
+import inspect
 import io
 import json
 import math
@@ -520,6 +521,121 @@ with warnings.catch_warnings(record=True) as caught:
     dl = dout.rstrip().splitlines()  # Blender's own "Info: Saved copy" operator report may precede
     blk = dl[next((i for i, ln in enumerate(dl) if ln.startswith("BLENDY DELIVER")), len(dl)):]
     check("deliver block <= 15 lines", blk and len(blk) <= 15, f"{len(blk)} lines")
+
+    # ------------------------------------------------------------------ v1.1 regressions
+    print("== 13. v1.1: volume-only objects excluded from CLAY renders and render_hero_mask()")
+    MRES = (320, 180)
+
+    def mean_diff(p, q):
+        a_, b_ = C.load_image_rgba_u8(p), C.load_image_rgba_u8(q)
+        return float(np.abs(a_[..., :3].astype(np.float64) - b_[..., :3].astype(np.float64)).mean())
+
+    m_ref = B.render_hero_mask(os.path.join(OUT, "v11_mask_ref.png"), targets=HERO, camera=cam, resolution=MRES)
+    c_ref = B.render(os.path.join(OUT, "v11_clay_ref.png"), quality="draft", clay=True, resolution=MRES,
+                     samples=8, analyze=False)
+    # A mist cube enclosing the product (in HERO on purpose: the worst case), a camera-facing smoke
+    # card tagged blendy_volume, and a bare VOLUME object.
+    mist = mesh_obj("MistCube", box(1.6, 1.6, 0.8, z0=-0.05), "HERO")
+    vm = bpy.data.materials.new("MistVolume")
+    vt = C.ensure_material_nodes(vm)
+    vt.nodes.clear()
+    v_out = vt.nodes.new("ShaderNodeOutputMaterial")
+    pv = vt.nodes.new("ShaderNodeVolumePrincipled")
+    pv.inputs["Density"].default_value = 0.6
+    vt.links.new(pv.outputs["Volume"], v_out.inputs["Volume"])
+    mist.data.materials.append(vm)
+    card = mesh_obj("SmokeCard", box(0.5, 0.01, 0.4), "SET")
+    card.location.y = -0.25
+    card.data.materials.append(material("SmokeCardMat", "#b0b0b0", 0.5))
+    card["blendy_volume"] = True
+    fog = bpy.data.objects.new("FogVDB", bpy.data.volumes.new("FogVDB"))
+    bpy.data.collections["SET"].objects.link(fog)
+    vol_names = ["FogVDB", "MistCube", "SmokeCard"]
+    check("_is_volume_only: volume-material mesh, tagged mesh, VOLUME object; never surface meshes",
+          CAM._is_volume_only(mist) and CAM._is_volume_only(card) and CAM._is_volume_only(fog)
+          and not any(CAM._is_volume_only(o) for o in (body, knob, ground)))
+
+    m_vol = B.render_hero_mask(os.path.join(OUT, "v11_mask_vol.png"), camera=cam, resolution=MRES)
+    check("hero mask (targets=None -> HERO incl. mist) == mask without volumes",
+          m_ref.mean() > 0.03 and abs(float(m_vol.mean()) - float(m_ref.mean())) < 0.005,
+          f"fill ref {m_ref.mean():.4f} vs with volumes {m_vol.mean():.4f}")
+    m_hero = B.render_hero_mask(os.path.join(OUT, "v11_mask_hero.png"), targets=HERO, camera=cam, resolution=MRES)
+    check("hero mask (explicit hero) not zeroed by a holdout mist cube",
+          abs(float(m_hero.mean()) - float(m_ref.mean())) < 0.005, f"{m_hero.mean():.4f}")
+    check("mask: hide_render restored", not any(bpy.data.objects[n].hide_render for n in vol_names))
+    c_vol = B.render(os.path.join(OUT, "v11_clay_vol.png"), quality="draft", clay=True, resolution=MRES,
+                     samples=8, analyze=False)
+    d_clay = mean_diff(c_ref["path"], c_vol["path"])
+    check("clay render hides all 3 volume-only objects (no opaque clay blocks)",
+          sorted(c_vol["clay_hidden_volumes"]) == vol_names and d_clay < 2.0,
+          f"hidden={c_vol['clay_hidden_volumes']} mean |diff| vs no-volume clay {d_clay:.2f}/255")
+    check("clay: hide_render + override restored", not any(bpy.data.objects[n].hide_render for n in vol_names)
+          and bpy.context.view_layer.material_override is None)
+    # Negative controls: with the exclusion disabled the same scene corrupts both renders (v1 bug).
+    _orig_hide = CAM._hide_volume_only
+    CAM._hide_volume_only = lambda saved, scene: []
+    try:
+        m_bad = B.render_hero_mask(os.path.join(OUT, "v11_mask_v1bug.png"), targets=HERO, camera=cam, resolution=MRES)
+        c_bad = B.render(os.path.join(OUT, "v11_clay_v1bug.png"), quality="draft", clay=True, resolution=MRES,
+                         samples=8, analyze=False)
+    finally:
+        CAM._hide_volume_only = _orig_hide
+    d_bad = mean_diff(c_ref["path"], c_bad["path"])
+    check("control: without the fix the mist cube zeroes the hero mask",
+          float(m_bad.mean()) < 0.5 * float(m_ref.mean()), f"{m_bad.mean():.4f} vs {m_ref.mean():.4f}")
+    check("control: without the fix clay shows grey/black volume blocks", d_bad > 10.0 * max(d_clay, 0.5),
+          f"mean |diff| {d_bad:.2f}/255")
+    rr = B.review(os.path.join(OUT, "v11_review"), targets=HERO, quality="draft")
+    clay_panel = C.load_image_rgba_u8(os.path.join(OUT, "v11_review", "clay.png"))
+    hero_fill = rr["verdict"]["stats"]["image"].get("hero_fill_pct", 0.0)
+    check("review(): CLAY panel + hero mask see through the volumes", clay_panel[..., :3].std() > 3
+          and hero_fill > 3.0 and not any(bpy.data.objects[n].hide_render for n in vol_names),
+          f"hero_fill_pct={hero_fill} clay std={clay_panel[..., :3].std():.1f}")
+    for n in vol_names:
+        ob = bpy.data.objects[n]
+        data = ob.data
+        bpy.data.objects.remove(ob, do_unlink=True)
+        if isinstance(data, bpy.types.Volume):
+            bpy.data.volumes.remove(data)
+
+    print("== 14. v1.1: smart UV gating (object-space procedural parts never FAIL on UVs)")
+    check("test meshes carry no UV map (worst case)", len(body.data.uv_layers) == 0 and len(knob.data.uv_layers) == 0)
+    B.material(knob, "anodized_aluminum")                        # object-space knurled knob
+    B.material(body, "glazed_ceramic", pattern="uv_dot_grid")     # samples UV coordinates
+    tagged = mesh_obj("Bracket", box(0.05, 0.05, 0.05, z0=0.0), "HERO")
+    tagged.location.x = -0.12
+    B.material(tagged, "concrete")
+    probe_img = bpy.data.materials.new("ImgProbe")
+    pt = C.ensure_material_nodes(probe_img)
+    pt.nodes.new("ShaderNodeTexImage")
+    check("samples_uv: uv_dot_grid / unlinked Image Texture yes; object-space presets no",
+          CAM.samples_uv(body) and not CAM.samples_uv(knob) and not CAM.samples_uv(tagged)
+          and CAM._tree_samples_uv(probe_img.node_tree))
+    tagged["blendy_require_uv"] = True
+    check("samples_uv: obj['blendy_require_uv'] forces the gate", CAM.samples_uv(tagged))
+    del tagged["blendy_require_uv"]
+    heroes3 = [body, knob, tagged]
+
+    def uv_fail_objs(verdict):
+        return sorted({f["object"] for f in verdict["fails"] if f.get("section") == "uv"})
+
+    v_off, info_off = CAM._run_audits(sc, heroes3, C.make_verdict(), include_uv=False)
+    check("include_uv=False: only the UV-sampled hero is gated",
+          info_off["uv_audited"] == ["Body"] and sorted(info_off["uv_skipped_object_space"]) == ["Bracket", "Knob"]
+          and uv_fail_objs(v_off) == ["Body"], f"{info_off['uv_audited']} fails={uv_fail_objs(v_off)}")
+    v_on, info_on = CAM._run_audits(sc, heroes3, C.make_verdict(), include_uv=True)
+    check("include_uv=True: every hero mesh is audited",
+          sorted(info_on["uv_audited"]) == ["Body", "Bracket", "Knob"]
+          and uv_fail_objs(v_on) == ["Body", "Bracket", "Knob"], str(uv_fail_objs(v_on)))
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        d2 = B.deliver(os.path.join(OUT, "v11_deliver"), targets=heroes3, quality="draft", save_blend=False)
+    d2_uv = uv_fail_objs(d2["verdict"])
+    check("deliver(): UV-sampled mesh gated, object-space knob/bracket skipped cleanly",
+          d2_uv == ["Body"] and sorted(d2["audits"]["uv_skipped_object_space"]) == ["Bracket", "Knob"],
+          f"uv fails={d2_uv} skipped={d2['audits']['uv_skipped_object_space']}")
+    check("deliver() signature: include_uv=False default",
+          inspect.signature(B.deliver).parameters["include_uv"].default is False)
 
 other = [w for w in caught if not issubclass(w.category, DeprecationWarning)]
 for w in other:

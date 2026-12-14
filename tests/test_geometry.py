@@ -158,6 +158,63 @@ def uv_ok(label, obj, k_med, k_p95, area_p95, unit_square=False, strip_u=False):
     return m
 
 
+def uv_physical_scale(obj, ring_size=None):
+    """Per wrap-strip face edge: UV length per metre / the object's ONE global uv_units_per_m.
+
+    Returns ``(su, sv, su_by_z)``: ring-direction ratios (``du / circumference``), meridian
+    ratios (``dv / meridian arc``) and ring ratios keyed by ring height (bands). Every ratio is
+    1.0 when a UV square is the same physical size everywhere. Near-flat cap rows (planar
+    islands) are skipped. Lathe edges are classified geometrically (ring = same z and radius,
+    meridian = same azimuth); loft edges by vertex index (``ring_size`` points per ring).
+    """
+    me = obj.data
+    uvl = me.uv_layers.active.data
+    k = float(obj["blendy_params"]["uv_units_per_m"])
+    su, sv, by_z = [], [], {}
+    for p in me.polygons:
+        if p.loop_total != 4 or (ring_size is None and abs(p.normal.z) >= 0.8):
+            continue
+        for li in range(4):
+            l0, l1 = p.loop_start + li, p.loop_start + (li + 1) % 4
+            ia, ib = me.loops[l0].vertex_index, me.loops[l1].vertex_index
+            a, b = me.vertices[ia].co, me.vertices[ib].co
+            d3 = (b - a).length
+            if d3 < 1e-9:
+                continue
+            r = (uvl[l1].uv - uvl[l0].uv).length / k / d3
+            ra, rb = a.xy.length, b.xy.length
+            if ring_size is not None:
+                if ia >= ring_size * obj["blendy_params"]["rings"] or ib >= ring_size * obj["blendy_params"]["rings"]:
+                    continue  # cap interior vertices
+                if ia // ring_size == ib // ring_size:
+                    su.append(r)
+                    by_z.setdefault(ia // ring_size, []).append(r)
+                elif ia % ring_size == ib % ring_size:
+                    sv.append(r)
+            elif abs(a.z - b.z) < 1e-7 and abs(ra - rb) < 1e-7:
+                su.append(r)
+                by_z.setdefault(round(0.5 * (a.z + b.z), 5), []).append(r)
+            elif ra > 1e-9 and rb > 1e-9 and a.xy.normalized().dot(b.xy.normalized()) > 1.0 - 1e-9:
+                sv.append(r)
+    return np.array(su), np.array(sv), by_z
+
+
+def scale_ok(label, obj, ring_tol, merid_tol, n_bands_min=1, ring_size=None):
+    su, sv, by_z = uv_physical_scale(obj, ring_size)
+    bands = obj["blendy_params"]["uv_bands"]
+    ring_med = np.array([np.median(v) for v in by_z.values()])
+    steps = np.abs(np.diff(np.log(ring_med[np.argsort(list(by_z))]))) if len(ring_med) > 1 else np.zeros(1)
+    detail = (f"bands={bands} ring du/C in [{su.min():.3f},{su.max():.3f}] merid dv/s in "
+              f"[{sv.min():.3f},{sv.max():.3f}] max ring-to-ring step {np.exp(steps.max()):.3f}")
+    check(f"{label}: ONE global metres-per-UV scale on every band (du/C ~ dv/s ~ 1)",
+          su.size > 0 and sv.size > 0 and bands >= n_bands_min
+          and np.abs(np.log(su)).max() <= math.log(ring_tol) and np.abs(np.log(sv)).max() <= math.log(merid_tol),
+          detail)
+    check(f"{label}: no visible square-size jump between bands (ring-to-ring step <= 1.21)",
+          np.exp(steps.max()) <= 1.21 + 1e-3, detail)
+    return su, sv
+
+
 def codes(verdict, level="fails"):
     return sorted({i["code"] for i in verdict[level]})
 
@@ -271,6 +328,7 @@ with warnings.catch_warnings(record=True) as caught:
     shell_vol = t["volume"]
     check("pitcher: wall volume plausible (thin shell)", 1e-4 < shell_vol < 6e-4, f"{shell_vol:.3e}")
     m = uv_ok("lathe pitcher", body, 1.2, 1.6, 1.7, strip_u=True)
+    scale_ok("lathe pitcher", body, 1.105, 1.005, n_bands_min=2)
     body2 = B.lathe("PitcherBody", pitcher_profile, segments=64, samples_per_seg=8, sharp_indices=(1,),
                     corner_bevel=0.003, thickness=0.004)
     check("lathe rerun idempotent", body2.name == "PitcherBody" and "PitcherBody.001" not in bpy.data.objects
@@ -281,6 +339,7 @@ with warnings.catch_warnings(record=True) as caught:
     check("open vase (thickness 0): only the rim is open", t["non_manifold"] == 64 and t["inconsistent"] == 0, str(t))
     check("LINEAR + sharp_indices -> crisp sharp rings", t["sharp_edges"] == 2 * 64, str(t["sharp_edges"]))
     uv_ok("lathe open vase", vase, 1.3, 1.8, 1.9, strip_u=True)
+    scale_ok("lathe open vase", vase, 1.105, 1.005, n_bands_min=3)
     sphere_prof = [(0.05 * math.sin(a), -0.05 * math.cos(a) + 0.05) for a in np.linspace(0, math.pi, 9)]
     ball = B.lathe("Ball", sphere_prof, segments=32)
     t = topo(ball)
@@ -323,6 +382,7 @@ with warnings.catch_warnings(record=True) as caught:
     t = topo(lf)
     check("loft capped: closed manifold, outward", t["closed"] and t["inconsistent"] == 0 and t["volume"] > 0, str(t))
     uv_ok("loft", lf, 1.1, 1.35, 1.5)
+    scale_ok("loft", lf, 1.105, 1.12, ring_size=16)  # v = MEAN ring spacing: bend spreads it per edge
     lf_rev = B.loft("LoftCW", [r[::-1] for r in rings], cap_ends=True)
     t2 = topo(lf_rev)
     check("CW rings are reversed -> outward volume", t2["volume"] > 0 and abs(t2["volume"] - t["volume"]) < 2e-6)

@@ -76,7 +76,8 @@ MATERIAL_PRESETS: dict[str, dict] = {
         "inputs": {"Base Color": (0.360, 0.390, 0.430), "Metallic": 1.0, "Roughness": 0.28,
                    "Specular Tint": (0.910, 0.936, 0.959), "Anisotropic": 0.25,
                    "Coat Weight": 0.15, "Coat Roughness": 0.25, "Coat IOR": 1.60},
-        "roughness_range": (0.22, 0.36), "bump": 0.015, "tangent": True,
+        # bead-blasted satin: anodized_grain maps its mid (0.28) to a tight 0.24-0.33 band
+        "roughness_range": (0.235, 0.325), "bump": 0.012, "tangent": True,
     },
     "brushed_steel": {
         "cls": "metal", "props": _MG, "pattern": "brushed_metal", "scale_m": 0.04,
@@ -167,13 +168,13 @@ MATERIAL_PRESETS: dict[str, dict] = {
                    "Sheen Weight": 0.15, "Sheen Roughness": 0.75, "Sheen Tint": (0.55, 0.55, 0.58)},
         "roughness_range": (0.58, 0.78), "bump": 0.02,
     },
-    "rubber_translucent": {  # platinum silicone: random-walk SSS, closed meshes only
+    "rubber_translucent": {  # smoky platinum silicone (synth pads): random-walk SSS, closed meshes
         "cls": "dielectric", "props": {"distribution": "MULTI_GGX", "subsurface_method": "RANDOM_WALK"},
         "pattern": None, "scale_m": 0.03,
-        "inputs": {"Base Color": (0.520, 0.600, 0.580), "Metallic": 0.0, "Roughness": 0.45,
-                   "IOR": 1.41, "Subsurface Weight": 1.0, "Subsurface Radius": (1.0, 0.80, 0.60),
-                   "Subsurface Scale": 0.012, "Subsurface Anisotropy": 0.20},
-        "roughness_range": (0.36, 0.56), "bump": 0.01,
+        "inputs": {"Base Color": (0.140, 0.150, 0.170), "Metallic": 0.0, "Roughness": 0.42,
+                   "IOR": 1.41, "Subsurface Weight": 0.65, "Subsurface Radius": (1.0, 0.80, 0.60),
+                   "Subsurface Scale": 0.008, "Subsurface Anisotropy": 0.20},
+        "roughness_range": (0.34, 0.50), "bump": 0.01,
     },
     "obsidian_gloss": {
         "cls": "dielectric", "props": _MG, "pattern": None, "scale_m": 0.06,
@@ -181,12 +182,12 @@ MATERIAL_PRESETS: dict[str, dict] = {
                    "IOR": 1.49, "Coat Weight": 0.60, "Coat Roughness": 0.02, "Coat IOR": 1.50},
         "roughness_range": (0.03, 0.12), "bump": 0.0,
     },
-    "clear_glass": {
+    "clear_glass": {  # architectural glazing: thin wall, shadow rays pass (light pools outside)
         "cls": "glass", "props": _MG, "pattern": None, "scale_m": 0.05,
-        "inputs": {"Base Color": (0.984, 0.995, 0.995), "Metallic": 0.0, "Roughness": 0.015,
-                   "IOR": 1.52, "Transmission Weight": 1.0, "Transmission Dispersion Scale": 0.35,
-                   "Transmission Dispersion Abbe Number": 58.6},
-        "roughness_range": (0.005, 0.03), "bump": 0.0,
+        "inputs": {"Base Color": (0.984, 0.995, 0.995), "Metallic": 0.0, "Roughness": 0.012,
+                   "IOR": 1.48, "Transmission Weight": 0.96, "Thin Wall": True,
+                   "Transmission Dispersion Scale": 0.35, "Transmission Dispersion Abbe Number": 58.6},
+        "roughness_range": (0.008, 0.016), "bump": 0.0, "shadow_transparent": True,
     },
     "frosted_glass": {
         "cls": "glass", "props": _MG, "pattern": "frosted_glass", "scale_m": 0.02,
@@ -201,12 +202,12 @@ MATERIAL_PRESETS: dict[str, dict] = {
         "roughness_range": (0.14, 0.24), "bump": 0.0,
         "emission": {"temp_k": 3000.0, "strength": 2.5},
     },
-    "obsidian_magma": {  # dark volcanic glass with emissive blackbody cracks
+    "obsidian_magma": {  # jet-black volcanic glass, warped crimson -> amber molten fissures
         "cls": "emissive", "props": _MG, "pattern": "obsidian_magma", "scale_m": 0.12,
-        "inputs": {"Base Color": (0.030, 0.028, 0.027), "Metallic": 0.0, "Roughness": 0.18,
-                   "IOR": 1.49, "Coat Weight": 0.40, "Coat Roughness": 0.05},
-        "roughness_range": (0.08, 0.40), "bump": 0.05,
-        "emission": {"temp_k": 1400.0, "strength": 6.0, "cracks": True},
+        "inputs": {"Base Color": (0.003, 0.003, 0.004), "Metallic": 0.0, "Roughness": 0.05,
+                   "IOR": 1.52, "Coat Weight": 0.85, "Coat Roughness": 0.03, "Coat IOR": 1.52},
+        "roughness_range": (0.03, 0.08), "bump": 0.05, "albedo_floor": 0.003,
+        "emission": {"temp_k": 1400.0, "strength": 2.8, "cracks": True},
     },
 }
 
@@ -221,7 +222,8 @@ _BACKDROP_PRESET = {
 _FACTOR_SOCKETS_SKIP = {"IOR", "Coat IOR", "Thin Film IOR", "Emission Strength",
                         "Transmission Dispersion Abbe Number", "Subsurface Scale",
                         "Thin Film Thickness"}
-_SPECIAL_KWARGS = {"temp_k", "strength", "roughness_range", "bump", "pattern", "use_textures"}
+_SPECIAL_KWARGS = {"temp_k", "strength", "roughness_range", "bump", "pattern", "use_textures",
+                   "shadow_transparent"}
 
 
 def _lum(rgb) -> float:
@@ -385,6 +387,41 @@ def _inline_magma_cracks(mat, bsdf, scale_m: float, strength: float, temp_k: flo
     tree.links.new(bb.outputs["Color"], bsdf.inputs["Emission Color"])
 
 
+def _shadow_transparent_mix(mat, bsdf, tint):
+    """Glass surface -> Mix(Is Shadow Ray: Principled | Transparent BSDF) -> Output.
+
+    Camera, reflection and refraction rays keep the full Principled glass; shadow rays pass
+    straight through (tinted), so interior lights pool onto terraces through the panes and
+    sunlit rooms are not shadow-black. Rebuild-safe: an existing mix is reused."""
+    tree = mat.node_tree
+    outs = [n for n in tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial"]
+    out = next((n for n in outs if n.is_active_output), outs[0] if outs else None)
+    if out is None:
+        return None
+    for nm in ("Blendy_ShadowMix", "Blendy_ShadowPath", "Blendy_ShadowTransparent"):
+        old = tree.nodes.get(nm)
+        if old is not None:
+            tree.nodes.remove(old)
+    surf = out.inputs["Surface"]
+    src = surf.links[0].from_socket if surf.is_linked else bsdf.outputs["BSDF"]
+    lp = tree.nodes.new("ShaderNodeLightPath")
+    lp.name = "Blendy_ShadowPath"
+    lp.location = (out.location.x - 220, out.location.y + 260)
+    tr = tree.nodes.new("ShaderNodeBsdfTransparent")
+    tr.name = "Blendy_ShadowTransparent"
+    tr.location = (out.location.x - 220, out.location.y - 200)
+    tr.inputs["Color"].default_value = tuple(max(0.0, min(1.0, float(c))) for c in tint[:3]) + (1.0,)
+    mix = tree.nodes.new("ShaderNodeMixShader")
+    mix.name = "Blendy_ShadowMix"
+    mix.location = (out.location.x - 20, out.location.y)
+    out.location = (out.location.x + 200, out.location.y)
+    tree.links.new(lp.outputs["Is Shadow Ray"], mix.inputs["Fac"])
+    tree.links.new(src, mix.inputs[1])
+    tree.links.new(tr.outputs["BSDF"], mix.inputs[2])
+    tree.links.new(mix.outputs["Shader"], surf)
+    return mix
+
+
 def _inline_imperfections(mat, bsdf, wear: float, smudge: float, dust: float):
     """Minimal fallback: smudge widens the roughness band, dust adds a grey sheen,
     wear polishes the low end. ``blendy.textures.add_imperfections`` does the real thing."""
@@ -454,7 +491,7 @@ def _apply_calibration(bsdf, spec: dict, preset: str, color, overrides: dict, em
     if cls == "metal":
         base = tuple(max(0.0, min(1.0, c)) for c in base[:3]) + (1.0,)
     elif cls in ("dielectric", "emissive"):
-        base = _clamp_albedo(base)
+        base = _clamp_albedo(base, lo=float(spec.get("albedo_floor", 0.02)))
     _set_input(bsdf, "Base Color", base)
     _set_input(bsdf, "Roughness", 0.5 * (rmin + rmax))
     return base
@@ -529,6 +566,7 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
     bump = float(overrides.pop("bump", spec.get("bump", 0.0)))
     pattern = overrides.pop("pattern", spec.get("pattern"))
     use_textures = bool(overrides.pop("use_textures", True))
+    shadow_transparent = bool(overrides.pop("shadow_transparent", spec.get("shadow_transparent", False)))
     cls = spec["cls"]
     user_scale_m = None if scale_m is None else float(scale_m)
     scale_m = user_scale_m if user_scale_m is not None else float(spec.get("scale_m", 0.1))
@@ -617,6 +655,10 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
             imperf = "inline"
 
     vb = _find_socket(bsdf, "Base Color").default_value
+    if shadow_transparent:
+        tw = float(_find_socket(bsdf, "Transmission Weight").default_value)
+        _shadow_transparent_mix(mat, bsdf, tuple(float(c) * (0.92 if tw > 0.3 else 1.0) for c in vb[:3]))
+    mat["blendy_shadow_transparent"] = shadow_transparent
     if cls == "emissive":
         ec = emission.get("color") or _blackbody_rgb(emission["temp_k"]) + (1.0,)
         mat.diffuse_color = (ec[0], ec[1], ec[2], 1.0)
@@ -643,7 +685,9 @@ def create_material(name: str, preset: str, color=None, roughness=None, wear: fl
     inline noise). ``wear``/``smudge``/``dust`` in 0..1 add imperfections. Overrides:
     any Principled input as snake_case (``coat_weight=0.5``, ``thin_wall=True``) plus
     ``temp_k``/``strength`` (emissive), ``roughness_range=(lo, hi)``, ``bump``,
-    ``pattern``, ``use_textures=False``.
+    ``pattern``, ``use_textures=False``, ``shadow_transparent`` (``clear_glass`` default
+    True: shadow rays pass through a Transparent BSDF so light pools through windows).
+    ``clear_glass`` is thin-wall glazing by default (``thin_wall=False`` for solid glass).
     """
     key = (preset or "").lower()
     if key not in MATERIAL_PRESETS:
@@ -703,8 +747,11 @@ _SKY_RECIPES = {
                           sun_size=0.545, exposure=-4.3, rot_offset=180.0),
     "golden_hour": dict(elevation=5.0, air=1.2, aerosol=3.0, ozone=1.0, sun_disc=True,
                         sun_size=0.8, exposure=-3.0, rot_offset=210.0),
-    "blue_hour": dict(elevation=-3.0, air=1.2, aerosol=1.5, ozone=1.6, sun_disc=False,
-                      sun_size=0.545, exposure=2.0, rot_offset=180.0),
+    # Deep civil twilight: sun 5.5 deg below the horizon, heavy ozone (Chappuis absorption
+    # deepens the zenith to navy-cobalt), modest +0.6 EV so the sky stays moody and warm
+    # 2700 K practicals read saturated amber against it (v1: -3 deg / +2 EV read as daytime).
+    "blue_hour": dict(elevation=-5.5, air=1.2, aerosol=1.5, ozone=2.2, sun_disc=False,
+                      sun_size=0.545, exposure=0.6, rot_offset=180.0),
 }
 
 _LIGHT_PREFIX = "BlendyLight_"
@@ -715,6 +762,10 @@ _REF_DIAG = 1.0  # rig numbers are authored for a subject whose bbox diagonal is
 # plaster/concrete to white. -1.5 EV puts the studio key at the daylight reference level
 # (ratios between key/fill/rim/top are unchanged).
 _STUDIO_GAIN = 2.0 ** -1.5
+# dramatic_rim: -1.8 EV vs. v1 (measured ~2 stops hot on glossy black glass in the blind A/B):
+# a true low-key studio where glossy black stays black and only the silhouette rims light.
+_RIM_GAIN = 2.0 ** -1.8
+_RIM_WORLD_STRENGTH = 0.015
 
 
 def _subject_objects(subject):
@@ -967,14 +1018,18 @@ def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset
         exposure = 0.0
 
     elif preset == "dramatic_rim":
+        # Narrow grazing strips BEHIND / beside the subject (azimuth +/-130 deg, elevation
+        # ~28 / ~22 deg): on glossy black glass their reflections land on the silhouette (a
+        # light at azimuth a mirrors at ~a/2 from the view axis), so the centre stays jet-black.
+        w = w * _RIM_GAIN
         split = bool(options.get("split", True))
-        rim_a = _add_light(coll, P + "RimCool", "AREA", _polar(center, k, 135.0, 2.55, 1.0), center,
+        rim_a = _add_light(coll, P + "RimCool", "AREA", _polar(center, k, 130.0, 2.55, 1.36), center,
                            500.0 * w, kelvin=None if split else 6500,
                            color=(0.10, 0.75, 1.0) if split else None,
-                           size=0.2 * k, size_y=2.2 * k, spread_deg=25.0)
-        rim_b = _add_light(coll, P + "KickerWarm", "AREA", _polar(center, k, -135.0, 2.55, 0.8), center,
+                           size=0.18 * k, size_y=2.0 * k, spread_deg=45.0)
+        rim_b = _add_light(coll, P + "KickerWarm", "AREA", _polar(center, k, -130.0, 2.55, 1.03), center,
                            450.0 * w, kelvin=2200 if split else 6500,
-                           size=0.2 * k, size_y=2.2 * k, spread_deg=25.0)
+                           size=0.18 * k, size_y=2.0 * k, spread_deg=45.0)
         key = _add_light(coll, P + "Key", "AREA", _polar(center, k, az + 30.0, 2.2, 0.25), center,
                          15.0 * w, kelvin=4200, size=1.2 * k, size_y=0.8 * k, spread_deg=50.0)
         for L in (rim_a, rim_b):
@@ -982,7 +1037,7 @@ def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset
             if rc is not None:
                 receivers.append(rc)
         lights += [rim_a, rim_b, key]
-        _world_flat(scene, (0.04, 0.042, 0.048), 1.0)
+        _world_flat(scene, (0.90, 0.93, 1.0), float(options.get("world_strength", _RIM_WORLD_STRENGTH)))
         world_kind = "flat_dark"
         exposure = 0.0
 
@@ -1052,15 +1107,18 @@ def light_rig(preset: str, subject=None, key_azimuth: float = 40.0, key_fill_sto
 
     Presets: ``softbox_product`` (4800 K key, cool fill ``key_fill_stops`` under, hero-linked
     rim strip, overhead disk, negative-fill flag, split studio world), ``dramatic_rim``
-    (dark studio, linked teal/orange rims + soft raking key; ``split=False`` for neutral),
-    ``window_light`` (warm raking sun + big window softbox + cool bounce), ``daylight_arch``
-    / ``golden_hour`` / ``blue_hour`` (``MULTIPLE_SCATTERING`` sky at 48 / 5 / -3 deg with
-    calibrated exposure -4.3 / -3.0 / +2.0) and ``night_practical`` (deep-blue night +
+    (low-key studio, world 0.015: narrow linked teal/orange grazing rims at +/-130 deg that
+    keep glossy black glass jet-black in the centre + dim raking key; ``split=False`` for
+    neutral), ``window_light`` (warm raking sun + big window softbox + cool bounce),
+    ``daylight_arch`` / ``golden_hour`` / ``blue_hour`` (``MULTIPLE_SCATTERING`` sky at
+    48 / 5 / -5.5 deg with calibrated exposure -4.3 / -3.0 / +0.6; blue hour is deep navy
+    twilight, ozone 2.2) and ``night_practical`` (deep-blue night +
     warm practical). Sizes, distances and watts scale from the subject's evaluated bounds
     (``subject`` may be an object, a list, or None -> ``hero_objects()`` -> 1 m cube).
     Re-running replaces the previous ``BlendyLight_*`` rig. ``key_azimuth`` is measured
     from the camera side (-Y) toward camera-left; sky sun rotation follows it.
-    Options: ``sun_rotation_deg``, ``sun_elevation_deg``, ``dome_strength``, ``split``.
+    Options: ``sun_rotation_deg``, ``sun_elevation_deg``, ``dome_strength``, ``split``,
+    ``world_strength`` (dramatic_rim).
     """
     key = (preset or "").lower()
     if key not in LIGHT_RIG_PRESETS:
@@ -1565,7 +1623,7 @@ def audit_lighting(scene=None, subject=None) -> dict:
 
     if world["sky"]:
         el = world["sun_elevation_deg"]
-        expect = -4.3 if el >= 20 else (-3.0 if el >= 0 else 2.0)
+        expect = -4.3 if el >= 20 else (-3.0 if el >= 0 else 0.6)
         if abs(exposure - expect) > 2.0:
             warns.append({"code": "LIGHT_EXPOSURE_SKY", "object": scene.name, "value": round(exposure, 2),
                           "limit": f"{expect:+.1f} +/- 2 EV (sun {el:.0f} deg)",
