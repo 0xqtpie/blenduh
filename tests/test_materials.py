@@ -1,0 +1,680 @@
+"""Live Blender 5.3.1 verification for blendy.materials (Tool 3).
+
+Run:
+  /Applications/Blender.app/Contents/MacOS/blender --background --factory-startup \
+      --python-exit-code 3 --python tests/test_materials.py -- [out_dir]
+
+Covers every OpenPBR preset, the lazy ``blendy.textures`` integration (with a strict
+SPEC-signature stand-in), all 7 lighting rigs (each rendered and measured), backdrops,
+the compositor post stack (rendered through ``scene.compositor_effects``), both audits and
+the shaderball calibration sheet. Every DeprecationWarning is an error and any other
+warning fails the run. Exits non-zero (3) on the first failed check.
+"""
+
+import inspect
+import math
+import os
+import sys
+import tempfile
+import time
+import types
+import warnings
+
+warnings.simplefilter("error", DeprecationWarning)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLS = os.path.join(os.path.dirname(HERE), "skills", "blender-production", "tools")
+sys.path.insert(0, TOOLS)
+
+argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blendy_materials_")
+os.makedirs(OUT, exist_ok=True)
+
+import bmesh  # noqa: E402
+import bpy  # noqa: E402
+import numpy as np  # noqa: E402
+from mathutils import Vector  # noqa: E402
+
+RESULTS = []
+T0 = time.time()
+
+
+def check(name, cond, detail=""):
+    RESULTS.append((name, bool(cond), detail))
+    print(f"  {'PASS' if cond else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""))
+    if not cond:
+        raise AssertionError(f"{name} {detail}")
+
+
+def raises(exc, fn, *a, **k):
+    try:
+        fn(*a, **k)
+    except exc as e:
+        return str(e) or exc.__name__
+    return None
+
+
+def lum(rgb):
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+
+
+def uv_sphere(name, loc=(0, 0, 0.5), r=0.5, coll="HERO"):
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=24, radius=r)
+    bm.to_mesh(me)
+    bm.free()
+    ob = bpy.data.objects.new(name, me)
+    ob.location = loc
+    B.link_to_collection(ob, coll)
+    B.set_smooth_shading(ob)
+    return ob
+
+
+def cube(name, loc=(0, 0, 0.5), size=1.0, coll="HERO"):
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=size)
+    bm.to_mesh(me)
+    bm.free()
+    ob = bpy.data.objects.new(name, me)
+    ob.location = loc
+    B.link_to_collection(ob, coll)
+    return ob
+
+
+def plane(name, loc=(0, 0, 0.5), coll="HERO"):
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([(-.5, -.5, 0), (.5, -.5, 0), (.5, .5, 0), (-.5, .5, 0)], [], [(0, 1, 2, 3)])
+    me.update()
+    ob = bpy.data.objects.new(name, me)
+    ob.location = loc
+    B.link_to_collection(ob, coll)
+    return ob
+
+
+def add_camera(target=(0, 0, 0.5), loc=(0, -4.0, 1.4), lens=50.0):
+    sc = bpy.context.scene
+    B.remove_if_exists("TestCam", "OBJECT")
+    cam = bpy.data.objects.new("TestCam", bpy.data.cameras.new("TestCam"))
+    B.link_to_collection(cam, "CAMERAS")
+    cam.data.lens = lens
+    cam.location = loc
+    cam.rotation_euler = (Vector(target) - cam.location).to_track_quat("-Z", "Y").to_euler()
+    sc.camera = cam
+    return cam
+
+
+def render_stats(path, res=(320, 180), samples=16):
+    sc = bpy.context.scene
+    B.configure_render_engine(sc, engine="CYCLES", quality="draft", resolution=res, samples=samples)
+    sc.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+    img = B.load_image_rgba_u8(path).astype(np.float64) / 255.0
+    L = lum((img[..., 0], img[..., 1], img[..., 2]))
+    h, w = L.shape
+    return {
+        "img": img, "lum": L, "mean": float(L.mean()), "p50": float(np.median(L)),
+        "clip": float((L > 0.98).mean() * 100.0),
+        "rgb": img[..., :3].mean(axis=(0, 1)),
+        "hero_p50": float(np.median(L[int(h * 0.35):int(h * 0.85), int(w * 0.3):int(w * 0.7)])),
+    }
+
+
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    warnings.simplefilter("error", DeprecationWarning)
+
+    import blendy as B
+    from blendy import _compat as C
+    from blendy import materials as M
+
+    print("== 0. module surface")
+    for verb in ("create_material", "material", "light_rig", "backdrop", "compositor_post",
+                 "audit_materials", "audit_lighting", "render_calibration_sheet", "MATERIAL_PRESETS"):
+        check(f"B.{verb} exported", hasattr(B, verb) and getattr(B, verb) is getattr(M, verb))
+    sig = inspect.signature(M.material)
+    check("material() signature", list(sig.parameters)[:9] == ["target", "preset", "name", "color", "roughness",
+                                                               "wear", "smudge", "dust", "scale_m"])
+    sig = inspect.signature(M.light_rig)
+    check("light_rig() signature", list(sig.parameters)[:6] == ["preset", "subject", "key_azimuth", "key_fill_stops",
+                                                                "exposure_offset", "collection"]
+          and sig.parameters["key_azimuth"].default == 40.0 and sig.parameters["collection"].default == "LIGHTS")
+    sig = inspect.signature(M.compositor_post)
+    check("compositor_post() signature", list(sig.parameters) == ["scene", "bloom", "bloom_threshold", "dispersion",
+                                                                  "vignette", "contrast", "warm_highlights"])
+    textures_present = M._textures_module() is not None
+    print(f"  (blendy.textures present in this checkout: {textures_present})")
+
+    # ------------------------------------------------------------------
+    print("== 1. calibrated OpenPBR presets")
+    B.new_scene(engine="CYCLES", quality="draft")
+    EXPECTED = {"anodized_aluminum", "brushed_steel", "aged_brass", "brushed_copper", "mirror_chrome",
+                "painted_metal", "glazed_ceramic", "matte_plaster", "concrete", "weathered_stone",
+                "walnut_wood", "linen_fabric", "plastic_matte", "plastic_gloss", "rubber_matte",
+                "rubber_translucent", "obsidian_gloss", "clear_glass", "frosted_glass", "emissive",
+                "obsidian_magma"}
+    check("21 presets, exact names", set(B.MATERIAL_PRESETS) == EXPECTED, str(sorted(set(B.MATERIAL_PRESETS) ^ EXPECTED)))
+    for p in sorted(EXPECTED):
+        spec = B.MATERIAL_PRESETS[p]
+        mat = B.create_material(f"T_{p}", p)
+        bsdf = M._principled_of(mat)
+        rough = bsdf.inputs["Roughness"]
+        base = tuple(bsdf.inputs["Base Color"].default_value)
+        met = bsdf.inputs["Metallic"].default_value
+        ok = rough.is_linked and bsdf.distribution == "MULTI_GGX" and mat["blendy_preset"] == p
+        cls = spec["cls"]
+        lo, hi = spec["roughness_range"]
+        ok = ok and 0.0 <= lo < hi <= 1.0
+        if cls == "metal":
+            ok = ok and met == 1.0 and max(base[:3]) <= 1.0 and bsdf.inputs["Specular Tint"].default_value[0] < 1.0
+        elif cls in ("dielectric", "emissive"):
+            ok = ok and met == 0.0 and 0.02 - 1e-6 <= lum(base) <= 0.85 + 1e-6
+        if cls == "glass":
+            ok = ok and mat.use_raytrace_refraction and bsdf.inputs["Transmission Weight"].default_value == 1.0
+        if cls == "emissive":
+            es = bsdf.inputs["Emission Strength"]
+            ok = ok and (es.is_linked or es.default_value > 0.0)
+        if spec["props"].get("subsurface_method"):
+            ok = ok and bsdf.subsurface_method == spec["props"]["subsurface_method"]
+        check(f"preset {p:18s} calibrated", ok,
+              f"{cls} lum={lum(base):.3f} M={met} R=[{lo},{hi}] src={mat['blendy_texture_source']}")
+    n_mats = len(bpy.data.materials)
+    m1 = B.create_material("T_plastic_matte", "plastic_matte", color="#3366aa")
+    check("rebuild in place: no .001, same datablock", len(bpy.data.materials) == n_mats
+          and m1 is bpy.data.materials["T_plastic_matte"] and "T_plastic_matte.001" not in bpy.data.materials)
+    check("roughness never flat (breakup network)", all(
+        M._principled_of(bpy.data.materials[f"T_{p}"]).inputs["Roughness"].is_linked for p in EXPECTED))
+    check("unknown preset -> KeyError listing presets",
+          "anodized_aluminum" in (raises(KeyError, B.create_material, "x", "chrome_plastic") or ""))
+
+    print("== 2. colour / roughness / overrides / glass / emissive")
+    w = B.create_material("T_white", "plastic_matte", color="#ffffff")
+    y = lum(M._principled_of(w).inputs["Base Color"].default_value)
+    check("illegal white clamped to albedo 0.85", abs(y - 0.85) < 1e-4, f"{y:.4f}")
+    k = B.create_material("T_black", "rubber_matte", color="#000000")
+    y = lum(M._principled_of(k).inputs["Base Color"].default_value)
+    check("illegal black lifted to albedo 0.02", abs(y - 0.02) < 1e-4, f"{y:.4f}")
+    hexm = B.create_material("T_hex", "painted_metal", color="#808080")
+    v = M._principled_of(hexm).inputs["Base Color"].default_value[0]
+    check("hex colour is sRGB -> linear", abs(v - C.srgb_to_linear(128 / 255)) < 1e-4, f"{v:.4f}")
+    au = B.create_material("T_gold", "aged_brass", color=(1.2, 0.8, 0.3))
+    check("metal F0 clamped <= 1", max(M._principled_of(au).inputs["Base Color"].default_value[:3]) <= 1.0)
+    r3 = B.create_material("T_r03", "plastic_matte", roughness=0.30)
+    mr = r3.node_tree.nodes.get("Blendy_RoughnessRange")
+    if mr is not None:
+        mid = 0.5 * (mr.inputs["To Min"].default_value + mr.inputs["To Max"].default_value)
+        check("roughness= re-centres the physical band", abs(mid - 0.30) < 1e-4 and mr.inputs["To Max"].default_value
+              > mr.inputs["To Min"].default_value, f"mid={mid:.3f}")
+    lo_hi = tuple(r3["blendy_roughness_range"])
+    check("roughness band stored on material", abs(0.5 * (lo_hi[0] + lo_hi[1]) - 0.30) < 1e-4, str(lo_hi))
+    ov = B.create_material("T_ov", "plastic_gloss", coat_weight=0.5, **{"Coat Roughness": 0.04})
+    b = M._principled_of(ov)
+    check("snake_case + exact-name overrides", abs(b.inputs["Coat Weight"].default_value - 0.5) < 1e-6
+          and abs(b.inputs["Coat Roughness"].default_value - 0.04) < 1e-6)
+    check("override clamps physical range", M._principled_of(
+        B.create_material("T_clamp", "plastic_gloss", coat_weight=7.0)).inputs["Coat Weight"].default_value == 1.0)
+    check("unknown override -> KeyError", "coat_weight" in (raises(KeyError, B.create_material, "x2", "plastic_gloss",
+                                                                   coat_wieght=0.3) or ""))
+    g_thin = B.create_material("T_glass_thin", "clear_glass", thin_wall=True)
+    g_solid = B.create_material("T_glass_solid", "clear_glass", thin_wall=False)
+    check("glass thin_wall=True -> Thin Wall + SLAB + raytrace refraction",
+          M._principled_of(g_thin).inputs["Thin Wall"].default_value is True
+          and g_thin.thickness_mode == "SLAB" and g_thin.use_raytrace_refraction)
+    check("glass thin_wall=False -> solid SPHERE + raytrace refraction",
+          M._principled_of(g_solid).inputs["Thin Wall"].default_value is False
+          and g_solid.thickness_mode == "SPHERE" and g_solid.use_raytrace_refraction)
+    em = B.create_material("T_emit", "emissive", temp_k=2700, strength=4.0)
+    bb = em.node_tree.nodes.get("Blendy_Blackbody")
+    check("emissive temp_k -> Blackbody 2700 K, strength 4.0", bb is not None
+          and bb.inputs["Temperature"].default_value == 2700 and M._principled_of(em).inputs["Emission Color"].is_linked
+          and M._principled_of(em).inputs["Emission Strength"].default_value == 4.0)
+    emc = B.create_material("T_emit_col", "emissive", color="#ff8800", strength=2.5)
+    eb = M._principled_of(emc)
+    check("emissive color= -> explicit Emission Color (no blackbody)",
+          emc.node_tree.nodes.get("Blendy_Blackbody") is None and not eb.inputs["Emission Color"].is_linked
+          and eb.inputs["Emission Color"].default_value[0] > eb.inputs["Emission Color"].default_value[2]
+          and lum(eb.inputs["Base Color"].default_value) < 0.1)
+    mag = B.create_material("T_magma", "obsidian_magma")
+    check("obsidian_magma has emissive cracks", M._principled_of(mag).inputs["Emission Strength"].is_linked
+          or M._principled_of(mag).inputs["Emission Strength"].default_value > 0)
+    imp = B.create_material("T_imp", "painted_metal", wear=0.3, smudge=0.4, dust=0.5)
+    check("wear/smudge/dust applied", imp["blendy_imperfections"] in ("textures", "inline")
+          and (imp["blendy_imperfections"] == "textures" or M._principled_of(imp).inputs["Sheen Weight"].default_value > 0.1),
+          imp["blendy_imperfections"])
+
+    print("== 3. material() targets: Object / list / name")
+    s1 = uv_sphere("Body", (0, 0, 0.5))
+    s2 = uv_sphere("KnobA", (0.8, 0, 0.2), 0.2)
+    s3 = uv_sphere("KnobB", (-0.8, 0, 0.2), 0.2)
+    mb = B.material(s1, "anodized_aluminum")
+    check("material(obj) assigns slot 0", s1.material_slots[0].material is mb and mb.name == "Body_anodized_aluminum")
+    mk = B.material([s2, s3], "rubber_matte", name="KnobRubber")
+    check("material([objs]) shares one material on slot 0",
+          s2.material_slots[0].material is mk and s3.material_slots[0].material is mk)
+    mn = B.material("LooseMat", "concrete")
+    check("material('name') creates & returns", isinstance(mn, bpy.types.Material) and mn.name == "LooseMat"
+          and mn.users == 0)
+    B.material(s1, "brushed_steel", name="Body_anodized_aluminum")
+    check("re-assign replaces slot 0 (no extra slots)", len(s1.material_slots) == 1
+          and s1.material_slots[0].material["blendy_preset"] == "brushed_steel")
+
+    print("== 4. lazy blendy.textures integration (strict SPEC-signature stand-in)")
+    calls = []
+
+    def build_pbr_pattern(mat, pattern, **params):
+        calls.append(("build_pbr_pattern", mat.name, pattern, dict(params)))
+        tree = mat.node_tree
+        bsdf = C.get_bsdf(mat)
+        n = tree.nodes.new("ShaderNodeTexNoise")
+        n.name = "FakeTexturesPattern"
+        tree.links.new(n.outputs["Fac"], bsdf.inputs["Roughness"])
+        return {"pattern": pattern}
+
+    def add_imperfections(mat, wear=0.0, smudge=0.0, dust=0.0, scale_m=0.1):
+        calls.append(("add_imperfections", mat.name, wear, smudge, dust, scale_m))
+        return {}
+
+    real_mod = sys.modules.get("blendy.textures")
+    fake = types.ModuleType("blendy.textures")
+    fake.build_pbr_pattern = build_pbr_pattern
+    fake.add_imperfections = add_imperfections
+    if real_mod is None:
+        sys.modules["blendy.textures"] = fake
+        had_attr = hasattr(B, "textures")
+        B.textures = fake
+        try:
+            ft = B.create_material("T_fake_steel", "brushed_steel", wear=0.2, smudge=0.1, dust=0.05, scale_m=0.03)
+            fp = B.create_material("T_fake_plaster", "matte_plaster")
+            check("build_pbr_pattern(mat, 'brushed_metal', scale_m=...) called",
+                  calls[0][:3] == ("build_pbr_pattern", "T_fake_steel", "brushed_metal")
+                  and calls[0][3] == {"scale_m": 0.03}, str(calls[0]))
+            check("add_imperfections(mat, wear=, smudge=, dust=, scale_m=) called",
+                  calls[1] == ("add_imperfections", "T_fake_steel", 0.2, 0.1, 0.05, 0.03), str(calls[1]))
+            check("pattern roughness kept (no duplicate inline network)",
+                  ft.node_tree.nodes.get("FakeTexturesPattern") is not None
+                  and ft.node_tree.nodes.get("Blendy_RoughnessRange") is None
+                  and ft["blendy_texture_source"] == "textures" and ft["blendy_imperfections"] == "textures")
+            check("preset without pattern falls back to inline breakup",
+                  fp["blendy_texture_source"] == "inline" and fp.node_tree.nodes.get("Blendy_RoughnessRange") is not None
+                  and len(calls) == 2)
+        finally:
+            del sys.modules["blendy.textures"]
+            if not had_attr:
+                del B.textures
+        check("without blendy.textures -> clean inline fallback", M._textures_module() is None and
+              B.create_material("T_after", "brushed_steel")["blendy_texture_source"] == "inline")
+    else:
+        sig_b = inspect.signature(real_mod.build_pbr_pattern)
+        sig_i = inspect.signature(real_mod.add_imperfections)
+        check("real textures.build_pbr_pattern(mat, pattern, **params)", list(sig_b.parameters)[:2] == ["mat", "pattern"])
+        check("real textures.add_imperfections signature", list(sig_i.parameters)[:5] ==
+              ["mat", "wear", "smudge", "dust", "scale_m"])
+        rt = B.create_material("T_real_steel", "brushed_steel", wear=0.2)
+        check("real textures path used", rt["blendy_texture_source"] == "textures"
+              and M._principled_of(rt).inputs["Roughness"].is_linked)
+
+    # ------------------------------------------------------------------
+    print("== 5. backdrops")
+    B.new_scene(engine="CYCLES", quality="draft")
+    hero = uv_sphere("Hero", (0, 0, 0.5), 0.5)
+    sw = B.backdrop("sweep", subject=hero)
+    co = np.array([v.co[:] for v in sw.data.vertices])
+    floor = co[np.abs(co[:, 2]) < 1e-9]
+    check("sweep: floor exactly at z=0", len(floor) >= 4 and co[:, 2].min() > -1e-9)
+    check("sweep: in SET, role backdrop, excluded from heroes", sw.users_collection[0].name == "SET"
+          and sw["blendy_role"] == "backdrop" and sw not in B.hero_objects())
+    # profile smoothness: consecutive edge directions along the YZ profile turn <= 5 deg
+    prof = sorted({(round(c[1], 6), round(c[2], 6)) for c in co if c[0] < 0}, key=lambda p: (p[1], p[0]))
+    dirs = [np.subtract(prof[i + 1], prof[i]) for i in range(len(prof) - 1)]
+    turns = [math.degrees(math.acos(max(-1, min(1, np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))))))
+             for a, b in zip(dirs, dirs[1:])]
+    check("sweep: seamless cove (max turn <= 5 deg)", max(turns) <= 5.0 + 1e-6 and len(turns) >= 20,
+          f"max turn {max(turns):.2f} deg over {len(turns)} joints")
+    lo, hi = B.evaluated_world_bounds([sw])
+    check("sweep: encloses subject (wide, tall, behind)", hi.x - lo.x > 4 * 1.0 and hi.z > 2.0 and hi.y > 0.5
+          and lo.y < -1.0, f"{tuple(round(v, 2) for v in lo)} {tuple(round(v, 2) for v in hi)}")
+    check("sweep: smooth shaded + solidified", all(p.use_smooth for p in sw.data.polygons)
+          and any(m.type == "SOLIDIFY" for m in sw.modifiers))
+    bcol = M._principled_of(sw.data.materials[0]).inputs["Base Color"].default_value
+    check("sweep: default #14161a material (albedo lifted to legal >= 0.02)", 0.0199 < lum(bcol) < 0.03
+          and sw.data.materials[0].node_tree.nodes.get("Blendy_RoughnessRange") is not None)
+    B.backdrop("sweep", subject=hero)
+    check("sweep rerun idempotent", "Backdrop_Sweep.001" not in bpy.data.objects
+          and "Backdrop_Sweep.001" not in bpy.data.meshes)
+    for kind in ("table", "terrace", "ground"):
+        sl = B.backdrop(kind, subject=hero, material_preset="walnut_wood" if kind == "table" else None)
+        lo, hi = B.evaluated_world_bounds([sl])
+        check(f"{kind}: top exactly at z=0, real thickness, beveled", abs(hi.z) < 1e-6 and lo.z < -0.02
+              and any(m.type == "BEVEL" for m in sl.modifiers) and hi.x - lo.x > 1.0,
+              f"top={hi.z:.2e} bottom={lo.z:.3f} width={hi.x - lo.x:.2f}")
+    check("table uses material_preset", bpy.data.objects["Backdrop_Table"].data.materials[0]["blendy_preset"] == "walnut_wood")
+    check("unknown backdrop kind -> KeyError", raises(KeyError, B.backdrop, "infinity") is not None)
+
+    # ------------------------------------------------------------------
+    print("== 6. lighting rigs (all 7, rendered)")
+    B.new_scene(engine="CYCLES", quality="draft")
+    ha = uv_sphere("HeroA", (-0.3, 0, 0.25), 0.25)
+    hb = uv_sphere("HeroB", (0.3, 0, 0.25), 0.25)
+    B.material(ha, "brushed_steel")
+    B.material(hb, "plastic_gloss")
+    add_camera(target=(0, 0, 0.25), loc=(0, -3.2, 1.0))
+    renders = {}
+    for preset in B.LIGHT_RIG_PRESETS:
+        sky = preset in ("daylight_arch", "golden_hour", "blue_hour")
+        for nm in ("Backdrop_Sweep", "Backdrop_Ground"):
+            B.remove_if_exists(nm, "OBJECT")
+        B.backdrop("ground" if sky else "sweep", color="#8a8a88" if sky else "#14161a", subject=[ha, hb])
+        rig = B.light_rig(preset, subject=[ha, hb])
+        rig2 = B.light_rig(preset, subject=[ha, hb])  # idempotent rerun
+        names = sorted(o.name for o in bpy.data.objects if o.name.startswith("BlendyLight_"))
+        check(f"{preset}: rerun replaces rig (no .001)", names == sorted(rig2["light_names"])
+              and not any(".00" in n for n in names) and rig2["removed_previous"] == len(rig["lights"]), str(names))
+        lights = [o for o in rig2["lights"] if o.type == "LIGHT"]
+        sizes_ok = all(o.data.shadow_soft_size > 0.0 for o in lights) and all(
+            o.data.size > 0.0 for o in lights if o.data.type == "AREA") and all(
+            o.data.angle > 0.0 for o in lights if o.data.type == "SUN")
+        check(f"{preset}: every light has non-zero size", sizes_ok, f"{len(lights)} lights")
+        check(f"{preset}: lights in LIGHTS collection", all(o.users_collection[0].name == "LIGHTS" for o in rig2["lights"]))
+        st = render_stats(os.path.join(OUT, f"rig_{preset}.png"))
+        renders[preset] = st
+        print(f"     {preset:16s} exp={rig2['exposure']:+.1f} mean={st['mean']:.3f} p50={st['p50']:.3f} "
+              f"hero_p50={st['hero_p50']:.3f} clip={st['clip']:.2f}% rgb={np.round(st['rgb'], 3)}")
+        check(f"{preset}: render neither black nor blown", 0.02 < st["mean"] < 0.8 and st["clip"] < 5.0,
+              f"mean={st['mean']:.3f} clip={st['clip']:.2f}%")
+
+    # softbox specifics
+    rig = B.light_rig("softbox_product", subject=[ha, hb])
+    L = {o.name: o for o in rig["lights"]}
+    key, fill, rim = L["BlendyLight_Key"], L["BlendyLight_Fill"], L["BlendyLight_Rim"]
+    check("softbox: native Kelvin key 4800 K / fill 7000 K", key.data.use_temperature and key.data.temperature == 4800
+          and fill.data.use_temperature and fill.data.temperature == 7000)
+    check("softbox: key spread 75 deg", abs(math.degrees(key.data.spread) - 75.0) < 1e-3)
+    check("softbox: fill = key - key_fill_stops (2 stops)", abs(key.data.energy / fill.data.energy - 4.0) < 1e-6)
+    rc = rim.light_linking.receiver_collection
+    check("softbox: rim light-linked (obj.light_linking) to the hero only",
+          rc is not None and set(o.name for o in rc.objects) == {"HeroA", "HeroB"}
+          and all(it.light_linking.link_state == "INCLUDE" for it in rc.collection_objects)
+          and key.light_linking.receiver_collection is None)
+    neg = L["BlendyLight_NegFill"]
+    check("softbox: camera-invisible negative fill flag", neg.type == "MESH" and not neg.visible_camera
+          and neg not in B.hero_objects())
+    wt = bpy.context.scene.world.node_tree
+    lp = [n for n in wt.nodes if n.bl_idname == "ShaderNodeLightPath"]
+    check("softbox: split world (Is Camera Ray backdrop vs 0.2 dome)", lp and lp[0].outputs["Is Camera Ray"].is_linked
+          and abs(wt.nodes["Blendy_DomeLight"].inputs["Strength"].default_value - 0.2) < 1e-6
+          and lum(wt.nodes["Blendy_CameraBackdrop"].inputs["Color"].default_value) < 0.05)
+    rig3 = B.light_rig("softbox_product", subject=[ha, hb], key_fill_stops=3.0, key_azimuth=-40.0)
+    k3 = {o.name: o for o in rig3["lights"]}
+    check("softbox: key_fill_stops=3 -> 8:1, key_azimuth mirrors key side",
+          abs(k3["BlendyLight_Key"].data.energy / k3["BlendyLight_Fill"].data.energy - 8.0) < 1e-6
+          and k3["BlendyLight_Key"].location.x > rig3["center"][0])
+    # subject-size scaling: 2x subject -> 2x distance, 4x watts
+    small = B.light_rig("softbox_product", subject=hb)
+    ks, cs = small["lights"][0], Vector(small["center"])
+    ds, es, zs = (ks.location - cs).length, ks.data.energy, ks.data.size
+    hb.scale = (2, 2, 2)
+    big = B.light_rig("softbox_product", subject=hb)
+    kb, cb = big["lights"][0], Vector(big["center"])
+    db, eb_ = (kb.location - cb).length, kb.data.energy
+    check("rig scales with subject (2x size -> 2x dist, 4x W, 2x softbox)",
+          abs(db / ds - 2.0) < 1e-3 and abs(eb_ / es - 4.0) < 1e-3 and abs(kb.data.size / zs - 2.0) < 1e-3,
+          f"dist x{db / ds:.3f} W x{eb_ / es:.3f}")
+    hb.scale = (1, 1, 1)
+    # default subject fallback (hero_objects) and empty scene fallback (1 m cube)
+    r_def = B.light_rig("softbox_product")
+    check("subject=None -> hero_objects()", set(r_def["subject"]) == {"HeroA", "HeroB"})
+
+    # dramatic rim
+    rig = B.light_rig("dramatic_rim", subject=[ha, hb])
+    linked = [o for o in rig["lights"] if o.light_linking.receiver_collection is not None]
+    wbg = [n for n in bpy.context.scene.world.node_tree.nodes if n.bl_idname == "ShaderNodeBackground"][0]
+    check("dramatic_rim: 2 hero-linked rims + dark world 0.04", len(linked) == 2
+          and 0.035 < lum(wbg.inputs["Color"].default_value) < 0.05)
+    check("dramatic_rim: warm/cool split (teal RGB vs 2200 K)",
+          any(not o.data.use_temperature and o.data.color[2] > o.data.color[0] for o in linked)
+          and any(o.data.use_temperature and o.data.temperature == 2200 for o in linked))
+    check("dramatic_rim: moody render (dark p50, bright rims)", renders["dramatic_rim"]["p50"] < 0.15
+          and renders["dramatic_rim"]["lum"].max() > 0.6)
+    # window light
+    rig = B.light_rig("window_light", subject=[ha, hb])
+    types_ = sorted(o.data.type for o in rig["lights"])
+    sun = [o for o in rig["lights"] if o.data.type == "SUN"][0]
+    check("window_light: warm raking sun + window + cool bounce", types_ == ["AREA", "AREA", "SUN"]
+          and sun.data.temperature < 5000 and math.degrees(sun.data.angle) > 0.5
+          and any(o.data.type == "AREA" and o.data.temperature >= 7000 for o in rig["lights"]))
+    # skies
+    for preset, el, expo, extra in (("daylight_arch", 48.0, -4.3, {}),
+                                    ("golden_hour", 5.0, -3.0, {"aerosol_density": 3.0}),
+                                    ("blue_hour", -3.0, 2.0, {"ozone_density": 1.6, "air_density": 1.2})):
+        rig = B.light_rig(preset, subject=[ha, hb], exposure_offset=0.5)
+        sky = rig["sky"]
+        ok = sky.sky_type == "MULTIPLE_SCATTERING" and abs(math.degrees(sky.sun_elevation) - el) < 1e-4
+        ok = ok and abs(bpy.context.scene.view_settings.exposure - (expo + 0.5)) < 1e-5
+        ok = ok and all(abs(getattr(sky, a) - v) < 1e-6 for a, v in extra.items())
+        ok = ok and not hasattr(sky, "dust_density") and not rig["lights"]
+        check(f"{preset}: MULTIPLE_SCATTERING sun {el:+.0f} deg, exposure {expo:+.1f}+offset", ok,
+              f"type={sky.sky_type} exp={bpy.context.scene.view_settings.exposure:+.2f}")
+    check("golden_hour render is warm (R > B)", renders["golden_hour"]["rgb"][0] > renders["golden_hour"]["rgb"][2])
+    check("blue_hour render is blue (B > R)", renders["blue_hour"]["rgb"][2] > renders["blue_hour"]["rgb"][0])
+    check("daylight_arch render mid-key", 0.15 < renders["daylight_arch"]["p50"] < 0.75)
+    # night practical
+    rig = B.light_rig("night_practical", subject=[ha, hb])
+    wbg = [n for n in bpy.context.scene.world.node_tree.nodes if n.bl_idname == "ShaderNodeBackground"][0]
+    wc = wbg.inputs["Color"].default_value
+    prac = [o for o in rig["lights"] if "Practical" in o.name][0]
+    check("night_practical: deep-blue world ~0.03 + warm 2700 K practical",
+          0.02 < lum(wc) < 0.04 and wc[2] > wc[0] and prac.data.temperature == 2700)
+    check("night_practical render: dark, warm accent", renders["night_practical"]["p50"] < 0.2
+          and renders["night_practical"]["rgb"][0] > renders["night_practical"]["rgb"][2])
+    check("softbox_product render: hero exposed, low clipping", 0.2 < renders["softbox_product"]["hero_p50"] < 0.8
+          and renders["softbox_product"]["clip"] < 3.0)
+    check("unknown rig -> KeyError", raises(KeyError, B.light_rig, "nishita_day") is not None)
+
+    # ------------------------------------------------------------------
+    print("== 7. compositor post (scene.compositor_effects, rendered)")
+    sc = bpy.context.scene
+    B.light_rig("softbox_product", subject=[ha, hb])
+    for nm in ("Backdrop_Ground",):
+        B.remove_if_exists(nm, "OBJECT")
+    B.backdrop("sweep", color="#b0b0b0", subject=[ha, hb])
+    if hasattr(sc, "compositor_effects"):
+        sc.compositor_effects.clear()
+    base = render_stats(os.path.join(OUT, "post_off.png"))
+    post = B.compositor_post(bloom=0.10, bloom_threshold=1.0, dispersion=0.003, vignette=0.35, contrast=0.3,
+                             warm_highlights=True)
+    post = B.compositor_post(bloom=0.10, bloom_threshold=1.0, dispersion=0.003, vignette=0.35, contrast=0.3,
+                             warm_highlights=True)  # idempotent rerun
+    effs = list(sc.compositor_effects)
+    check("one BlendyPost effect, no .001 node group", len(effs) == 1 and effs[0].node_group.name == "BlendyPost"
+          and "BlendyPost.001" not in bpy.data.node_groups and sc.render.use_compositing)
+    check("chain bloom -> dispersion -> contrast -> warm -> vignette",
+          post["chain"] == ["bloom", "dispersion", "contrast", "warm_highlights", "vignette"])
+    g = post["nodes"]["glare"]
+    check("Glare: Bloom / High / threshold 1.0 / strength 0.10",
+          C.socket_by_id(g, "Type").default_value == "Bloom" and C.socket_by_id(g, "Quality").default_value == "High"
+          and abs(C.socket_by_id(g, "Highlights Threshold").default_value - 1.0) < 1e-6
+          and abs(C.socket_by_id(g, "Strength").default_value - 0.10) < 1e-6)
+    ld = post["nodes"]["lensdist"]
+    check("Lensdist: dispersion 0.003, Fit=True", abs(C.socket_by_id(ld, "Dispersion").default_value - 0.003) < 1e-6
+          and C.socket_by_id(ld, "Fit").default_value is True)
+    cbn = post["nodes"]["color_balance"]
+    lift = C.socket_by_id(cbn, "Color Lift").default_value
+    gain = C.socket_by_id(cbn, "Color Gain").default_value
+    check("ColorBalance by identifier: cool Color Lift, warm Color Gain", lift[2] > lift[0] and gain[0] > gain[2]
+          and cbn.inputs["Lift"].type == "VALUE")
+    check("vignette via ImageCoordinates + ShaderNodeMix",
+          any(n.bl_idname == "CompositorNodeImageCoordinates" for n in post["tree"].nodes)
+          and post["nodes"]["vignette"].bl_idname == "ShaderNodeMix")
+    on = render_stats(os.path.join(OUT, "post_on.png"))
+
+    def corner_center(st):
+        Lm = st["lum"]
+        h, w = Lm.shape
+        c = Lm[int(h * 0.45):int(h * 0.55), int(w * 0.45):int(w * 0.55)].mean()
+        k_ = np.concatenate([Lm[:h // 8, :w // 8].ravel(), Lm[:h // 8, -w // 8:].ravel(),
+                             Lm[-h // 8:, :w // 8].ravel(), Lm[-h // 8:, -w // 8:].ravel()]).mean()
+        return k_ / max(c, 1e-6)
+
+    r_off, r_on = corner_center(base), corner_center(on)
+    check("compositor actually rendered (vignette darkens corners)", r_on < r_off * 0.95
+          and not np.allclose(base["img"], on["img"]), f"corner/center {r_off:.3f} -> {r_on:.3f}")
+    minimal = B.compositor_post(bloom=0.0, dispersion=0.0, vignette=0.12)
+    check("bloom=0 / dispersion=0 skip their nodes", minimal["chain"] == ["vignette"])
+
+    # ------------------------------------------------------------------
+    print("== 8. audit_materials")
+    B.new_scene(engine="CYCLES", quality="draft")
+    good1 = uv_sphere("GoodBody", (0, 0, 0.5))
+    good2 = cube("GoodBase", (1.5, 0, 0.25), 0.5)
+    good3 = uv_sphere("GoodGlass", (-1.5, 0, 0.3), 0.3)
+    B.material(good1, "anodized_aluminum")
+    B.material(good2, "walnut_wood", wear=0.2)
+    B.material(good3, "clear_glass")
+    v = B.audit_materials()
+    check("calibrated presets pass (ok, no warns)", v["ok"] and not v["warns"] and v["stats"]["unique_materials"] == 3,
+          str(v["fails"] + v["warns"]))
+    for p in sorted(EXPECTED):
+        ob = uv_sphere(f"Ball_{p}", (0, 3, 0.5))
+        B.material(ob, p)
+        vp = B.audit_materials([ob])
+        check(f"audit passes preset {p}", vp["ok"] and not vp["warns"], str(vp["fails"] + vp["warns"]))
+        B.remove_if_exists(ob.name, "OBJECT")
+
+    flat = uv_sphere("FlatPlastic", (3, 0, 0.5))
+    fm = bpy.data.materials.new("FlatPlasticMat")  # factory 0.5 roughness, 0.8 grey
+    flat.data.materials.append(fm)
+    v = B.audit_materials([flat])
+    check("catches flat CG plastic (MAT_FLAT_ROUGHNESS)", any(w["code"] == "MAT_FLAT_ROUGHNESS" for w in v["warns"]))
+
+    white = uv_sphere("ChalkWhite", (3, 2, 0.5))
+    wm = bpy.data.materials.new("ChalkWhiteMat")
+    C.set_bsdf_input(C.get_bsdf(wm), "Base Color", (0.95, 0.95, 0.95, 1))
+    white.data.materials.append(wm)
+    v = B.audit_materials([white])
+    check("catches illegal albedo (> 0.88)", not v["ok"] and any(f["code"] == "MAT_ILLEGAL_ALBEDO" for f in v["fails"]))
+    dark = uv_sphere("VantaBlack", (3, 4, 0.5))
+    dm = bpy.data.materials.new("VantaMat")
+    C.set_bsdf_input(C.get_bsdf(dm), "Base Color", (0.002, 0.002, 0.002, 1))
+    dark.data.materials.append(dm)
+    check("catches illegal albedo (< 0.012)", any(f["code"] == "MAT_ILLEGAL_ALBEDO" for f in B.audit_materials([dark])["fails"]))
+
+    semi = uv_sphere("SemiMetal", (3, 6, 0.5))
+    sm = bpy.data.materials.new("SemiMetalMat")
+    C.set_bsdf_input(C.get_bsdf(sm), "Metallic", 0.5)
+    semi.data.materials.append(sm)
+    check("catches mid metallic", any(f["code"] == "MAT_MID_METALLIC" for f in B.audit_materials([semi])["fails"]))
+
+    pane = plane("GlassPane", (5, 0, 0.5))
+    B.material(pane, "clear_glass", name="PaneGlass")
+    v = B.audit_materials([pane])
+    check("catches zero-thickness glass", any(f["code"] == "MAT_ZERO_THICK_GLASS" for f in v["fails"]))
+    B.material(pane, "clear_glass", name="PaneGlass", thin_wall=True)
+    check("thin_wall=True glass on a plane passes", B.audit_materials([pane])["ok"])
+    sol = pane.modifiers.new("Solid", "SOLIDIFY")
+    sol.thickness = 0.01
+    B.material(pane, "clear_glass", name="PaneGlass")
+    check("solidified (closed, thick) glass passes", B.audit_materials([pane])["ok"])
+
+    bare = cube("NoMat", (5, 3, 0.5))
+    check("catches hero without material", any(f["code"] == "MAT_MISSING" and f["object"] == "NoMat"
+                                               for f in B.audit_materials([bare])["fails"]))
+    p1, p2 = cube("PartA", (7, 0, 0.5)), cube("PartB", (7, 2, 0.5))
+    B.material([p1, p2], "plastic_matte", name="OnlyOne")
+    v = B.audit_materials([p1, p2])
+    check("warns single shared hero material", v["ok"] and any(w["code"] == "MAT_SINGLE_HERO" for w in v["warns"]))
+    lamp = uv_sphere("LampBulb", (9, 0, 0.5))
+    B.material(lamp, "emissive", strength=3.0)
+    check("emissive excluded from albedo / roughness checks", B.audit_materials([lamp])["ok"]
+          and not B.audit_materials([lamp])["warns"])
+    full = B.audit_materials()
+    codes = {f["code"] for f in full["fails"]} | {w["code"] for w in full["warns"]}
+    check("scene audit (hero_objects) aggregates all issues",
+          {"MAT_FLAT_ROUGHNESS", "MAT_ILLEGAL_ALBEDO", "MAT_MID_METALLIC", "MAT_MISSING"} <= codes, str(sorted(codes)))
+    check("verdict contract keys", set(full) == {"ok", "fails", "warns", "stats"}
+          and all({"code", "object", "value", "limit", "fix"} <= set(f) for f in full["fails"] + full["warns"]))
+
+    # ------------------------------------------------------------------
+    print("== 9. audit_lighting")
+    B.new_scene(engine="CYCLES", quality="draft")
+    # new_scene() reuses scene.world's node tree (a previous rig's dome survives): reset it
+    # to the factory-like single dark Background so this section starts from "no lighting".
+    M._world_flat(sc, (0.05, 0.05, 0.055), 1.0)
+    hs = uv_sphere("LitHero", (0, 0, 0.5))
+    B.material(hs, "glazed_ceramic")
+    v = B.audit_lighting()
+    check("no lights + dark world -> FAIL LIGHT_NONE", not v["ok"] and v["fails"][0]["code"] == "LIGHT_NONE")
+    pl = bpy.data.lights.new("FactoryLight", "POINT")
+    pl.energy = 1000.0
+    plo = bpy.data.objects.new("FactoryLight", pl)
+    B.link_to_collection(plo, "LIGHTS")
+    plo.location = (4, -1, 6)
+    v = B.audit_lighting()
+    wcodes = {w["code"] for w in v["warns"]}
+    check("factory point: hard zero-size + default 1000 W warnings", v["ok"]
+          and {"LIGHT_HARD_ZERO_SIZE", "LIGHT_DEFAULT_POINT"} <= wcodes, str(wcodes))
+    B.remove_if_exists("FactoryLight", "OBJECT")
+    bg = [n for n in sc.world.node_tree.nodes if n.bl_idname == "ShaderNodeBackground"][0]
+    bg.inputs["Color"].default_value = (0.8, 0.8, 0.8, 1)
+    bg.inputs["Strength"].default_value = 2.0
+    v = B.audit_lighting()
+    check("bright flat world -> LIGHT_WORLD_WASHOUT", any(f["code"] == "LIGHT_WORLD_WASHOUT" for f in v["fails"]))
+    B.light_rig("softbox_product", subject=hs)
+    v = B.audit_lighting(subject=hs)
+    check("softbox rig passes cleanly", v["ok"] and not v["warns"] and v["stats"]["lights"] == 4
+          and abs(v["stats"]["key_fill_ratio"] - 4.0) < 1.5 and v["stats"]["fill_light"] == "BlendyLight_Fill",
+          f"ratio={v['stats']['key_fill_ratio']} warns={v['warns']}")
+    B.light_rig("softbox_product", subject=hs, key_fill_stops=0.0)
+    kobj, fobj = bpy.data.objects["BlendyLight_Key"], bpy.data.objects["BlendyLight_Fill"]
+    fobj.data.energy = kobj.data.energy  # mirror the key: a flat 1:1 key/fill
+    fobj.location = Vector((2 * hs.location.x - kobj.location.x, kobj.location.y, kobj.location.z))
+    v = B.audit_lighting(subject=hs)
+    check("1:1 key/fill -> LIGHT_FLAT_RATIO", any(w["code"] == "LIGHT_FLAT_RATIO" for w in v["warns"]), str(v["warns"]))
+    B.light_rig("daylight_arch", subject=hs)
+    check("calibrated sky rig passes", B.audit_lighting()["ok"] and not B.audit_lighting()["warns"])
+    sc.view_settings.exposure = 0.0
+    v = B.audit_lighting()
+    check("midday sky at 0 EV -> LIGHT_EXPOSURE_SKY", any(w["code"] == "LIGHT_EXPOSURE_SKY" for w in v["warns"]))
+    B.light_rig("blue_hour", subject=hs)
+    check("blue_hour +2 EV passes", B.audit_lighting()["ok"] and not B.audit_lighting()["warns"])
+    for preset in B.LIGHT_RIG_PRESETS:
+        B.light_rig(preset, subject=hs)
+        vv = B.audit_lighting(subject=hs)
+        check(f"audit_lighting ok on rig {preset}", vv["ok"], str(vv["fails"]))
+
+    # ------------------------------------------------------------------
+    print("== 10. render_calibration_sheet (every preset)")
+    B.new_scene(engine="CYCLES", quality="draft")
+    keep = uv_sphere("UserHero", (0, 0, 0.5))
+    B.material(keep, "brushed_copper")
+    B.light_rig("dramatic_rim", subject=keep)
+    before_objs = sorted(o.name for o in bpy.data.objects)
+    before_world = sc.world.name
+    before_exposure = sc.view_settings.exposure
+    t = time.time()
+    res = B.render_calibration_sheet(output_path=os.path.join(OUT, "calibration_sheet.png"), quality="draft")
+    dt = time.time() - t
+    sheet = B.load_image_rgba_u8(res["path"])
+    check("sheet saved with every preset", os.path.isfile(res["path"]) and res["presets"] == list(B.MATERIAL_PRESETS)
+          and len(res["tiles"]) == 21 and sheet.shape[1] > 7 * 256, f"{sheet.shape[1]}x{sheet.shape[0]} in {dt:.1f}s")
+    dead = {p: s["mean"] for p, s in res["tiles"].items() if not (0.03 < s["mean"] < 0.9)}
+    check("every shaderball tile exposed (not black / blown)", not dead, str(dead))
+    check("token is 3 chars from TOKEN_ALPHABET", len(res["token"]) == 3 and all(ch in B.TOKEN_ALPHABET for ch in res["token"]))
+    check("user scene untouched (objects, world, exposure, active scene)",
+          sorted(o.name for o in bpy.data.objects) == before_objs and sc.world.name == before_world
+          and sc.view_settings.exposure == before_exposure and bpy.context.scene == sc
+          and len(bpy.data.scenes) == 1)
+    check("no BlendyCalib leftovers", not any(n.startswith("BlendyCalib") for coll in
+                                                (bpy.data.objects, bpy.data.materials, bpy.data.collections,
+                                                 bpy.data.meshes, bpy.data.lights, bpy.data.worlds)
+                                                for n in coll.keys()))
+    sub = B.render_calibration_sheet(["mirror_chrome", "clear_glass"], os.path.join(OUT, "calib_subset.png"))
+    check("subset sheet", len(sub["tiles"]) == 2 and os.path.isfile(sub["path"]))
+
+    other = [w for w in caught]
+
+print("== warnings")
+for w in other:
+    print("  WARNING:", w.category.__name__, w.message, f"({w.filename}:{w.lineno})")
+check("zero warnings recorded (no deprecations)", len(other) == 0, f"{len(other)} warnings")
+print(f"\nALL {len(RESULTS)} CHECKS PASSED  out={OUT}  {time.time() - T0:.1f}s")
