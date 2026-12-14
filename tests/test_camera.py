@@ -1,4 +1,4 @@
-"""Live Blender 5.3.1 test for blendy.camera (Tool 5).
+"""Live Blender 5.3.1 test for blenduh.camera (Tool 5).
 
 Run:
   /Applications/Blender.app/Contents/MacOS/blender --background --factory-startup \
@@ -29,7 +29,7 @@ TOOLS = os.path.join(os.path.dirname(HERE), "skills", "blender-production", "too
 sys.path.insert(0, TOOLS)
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blendy_camera_")
+OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blenduh_camera_")
 os.makedirs(OUT, exist_ok=True)
 
 import bmesh  # noqa: E402
@@ -136,11 +136,11 @@ with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
     warnings.simplefilter("error", DeprecationWarning)
 
-    import blendy as B
-    from blendy import _compat as C
-    CAM = importlib.import_module("blendy.camera")  # B.camera is the verb, not the module
+    import blenduh as B
+    from blenduh import _compat as C
+    CAM = importlib.import_module("blenduh.camera")  # B.camera is the verb, not the module
 
-    print(f"== blendy.camera live test  (Blender {bpy.app.version_string})  out={OUT}")
+    print(f"== blenduh.camera live test  (Blender {bpy.app.version_string})  out={OUT}")
     B.new_scene(engine="CYCLES", seed=11)
     sc = bpy.context.scene
 
@@ -151,7 +151,7 @@ with warnings.catch_warnings(record=True) as caught:
     knob = mesh_obj("Knob", cylinder(0.035, 0.04, z0=0.16), "HERO")
     knob.location.x = 0.07
     ground = mesh_obj("Ground", box(6.0, 6.0, 0.0001, z0=-0.0001), "SET")
-    ground["blendy_role"] = "backdrop"
+    ground["blenduh_role"] = "backdrop"
     body.data.materials.append(material("BodyMat", "#3a6ea5", 0.35))
     knob.data.materials.append(material("KnobMat", "#c9c9c9", 0.25))
     ground.data.materials.append(material("GroundMat", "#2a2a2e", 0.8))
@@ -430,7 +430,7 @@ with warnings.catch_warnings(record=True) as caught:
     check("clay render written", img_c.shape == (270, 480, 4) and img_c[..., :3].std() > 3,
           f"{r_clay['time_s']}s {r_clay['device']}/{r_clay['backend']}")
     check("clay override restored + material removed", bpy.context.view_layer.material_override is None
-          and "_BlendyClay" not in bpy.data.materials and sc.camera == cam)
+          and "_BlenduhClay" not in bpy.data.materials and sc.camera == cam)
     check("render result dict", all(k in r_clay for k in ("path", "time_s", "analysis", "mask_path", "engine"))
           and r_clay["time_s"] > 0 and r_clay["analysis"]["stats"].get("hero_fill_pct", 0) > 5)
     sat_b = r_beauty["analysis"]["stats"]["sat_mean"]
@@ -466,7 +466,7 @@ with warnings.catch_warnings(record=True) as caught:
     check("token NOT leaked to stdout", token_free(stdout, token))
     check("token NOT in returned dict", rep["token"] != token and token not in json.dumps(rep["verdict"]))
     lines = stdout.rstrip().splitlines()
-    check("verdict block <= 15 lines", lines and lines[0].startswith("BLENDY REVIEW") and len(lines) <= 15,
+    check("verdict block <= 15 lines", lines and lines[0].startswith("BLENDUH REVIEW") and len(lines) <= 15,
           f"{len(lines)} lines")
     for k in ("hero", "clay", "detail", "overview"):
         p = os.path.join(rdir, f"{k}.png")
@@ -493,12 +493,12 @@ with warnings.catch_warnings(record=True) as caught:
     hero_stats = report["verdict"]["stats"].get("image", {})
     check("image audit merged (hero mask metrics)", "hero_fill_pct" in hero_stats and "hero_bg_separation" in hero_stats)
     sib = {"geometry": "geometry", "materials": "materials", "lighting": "materials"}
-    exp_ok = all((s in report["audits"]["ran"]) if importlib.util.find_spec(f"blendy.{m}") else
+    exp_ok = all((s in report["audits"]["ran"]) if importlib.util.find_spec(f"blenduh.{m}") else
                  (s in report["audits"]["skipped"]) for s, m in sib.items())
     check("sibling audits lazily ran-or-skipped", exp_ok, json.dumps(report["audits"]))
     check("audit cameras cleaned + scene restored", sc.camera == cam and not any(
-        o.name.startswith("BlendyAudit") for o in bpy.data.objects) and bpy.context.view_layer.material_override is None
-        and not any(c.name.startswith("BlendyAudit") for c in bpy.data.cameras))
+        o.name.startswith("BlenduhAudit") for o in bpy.data.objects) and bpy.context.view_layer.material_override is None
+        and not any(c.name.startswith("BlenduhAudit") for c in bpy.data.cameras))
     pf = report["panel_framing"]
     check("detail = 100 mm close-up, overview = 55 deg elevated",
           abs(pf["detail"]["lens_mm"] - 100) < 1e-6 and abs(pf["overview"]["elevation_deg"] - 55.0) < 1e-6
@@ -519,7 +519,7 @@ with warnings.catch_warnings(record=True) as caught:
         dr = json.load(fh)
     check("deliver_report.json", dr["kind"] == "deliver" and "verdict" in dr and dr["final_path"].endswith("final.png"))
     dl = dout.rstrip().splitlines()  # Blender's own "Info: Saved copy" operator report may precede
-    blk = dl[next((i for i, ln in enumerate(dl) if ln.startswith("BLENDY DELIVER")), len(dl)):]
+    blk = dl[next((i for i, ln in enumerate(dl) if ln.startswith("BLENDUH DELIVER")), len(dl)):]
     check("deliver block <= 15 lines", blk and len(blk) <= 15, f"{len(blk)} lines")
 
     # ------------------------------------------------------------------ v1.1 regressions
@@ -534,7 +534,7 @@ with warnings.catch_warnings(record=True) as caught:
     c_ref = B.render(os.path.join(OUT, "v11_clay_ref.png"), quality="draft", clay=True, resolution=MRES,
                      samples=8, analyze=False)
     # A mist cube enclosing the product (in HERO on purpose: the worst case), a camera-facing smoke
-    # card tagged blendy_volume, and a bare VOLUME object.
+    # card tagged blenduh_volume, and a bare VOLUME object.
     mist = mesh_obj("MistCube", box(1.6, 1.6, 0.8, z0=-0.05), "HERO")
     vm = bpy.data.materials.new("MistVolume")
     vt = C.ensure_material_nodes(vm)
@@ -547,7 +547,7 @@ with warnings.catch_warnings(record=True) as caught:
     card = mesh_obj("SmokeCard", box(0.5, 0.01, 0.4), "SET")
     card.location.y = -0.25
     card.data.materials.append(material("SmokeCardMat", "#b0b0b0", 0.5))
-    card["blendy_volume"] = True
+    card["blenduh_volume"] = True
     fog = bpy.data.objects.new("FogVDB", bpy.data.volumes.new("FogVDB"))
     bpy.data.collections["SET"].objects.link(fog)
     vol_names = ["FogVDB", "MistCube", "SmokeCard"]
@@ -611,9 +611,9 @@ with warnings.catch_warnings(record=True) as caught:
     check("samples_uv: uv_dot_grid / unlinked Image Texture yes; object-space presets no",
           CAM.samples_uv(body) and not CAM.samples_uv(knob) and not CAM.samples_uv(tagged)
           and CAM._tree_samples_uv(probe_img.node_tree))
-    tagged["blendy_require_uv"] = True
-    check("samples_uv: obj['blendy_require_uv'] forces the gate", CAM.samples_uv(tagged))
-    del tagged["blendy_require_uv"]
+    tagged["blenduh_require_uv"] = True
+    check("samples_uv: obj['blenduh_require_uv'] forces the gate", CAM.samples_uv(tagged))
+    del tagged["blenduh_require_uv"]
     heroes3 = [body, knob, tagged]
 
     def uv_fail_objs(verdict):

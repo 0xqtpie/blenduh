@@ -1,4 +1,4 @@
-"""blendy.graphics — procedural 2D graphics, decals and display canvases.
+"""blenduh.graphics — procedural 2D graphics, decals and display canvases.
 
 A pure-numpy (zero PIL / matplotlib) anti-aliased RGBA canvas for silk-screen legends, knob
 tick rings, gauge dials, synth OLED waveforms, step-sequencer grids, signage and dot-pattern
@@ -687,7 +687,7 @@ class DecalCanvas:
         """Write the canvas as a byte-exact PNG (``_compat.save_rgba_u8_png``: no AgX)."""
         return C.save_rgba_u8_png(self.to_u8(), path)
 
-    def to_image(self, name: str = "BlendyDecal", pack: bool = True):
+    def to_image(self, name: str = "BlenduhDecal", pack: bool = True):
         """Create (or replace in place, never ``.001``) a ``bpy.data.images`` datablock from
         the canvas: sRGB, straight alpha, PNG-packed into the .blend when ``pack``."""
         return _image_from_u8(self.to_u8(), name, pack)
@@ -705,7 +705,7 @@ def decal_canvas(width: int = 1024, height: int = 512, bg=(0, 0, 0, 0), norm: bo
 
 def _require_bpy():
     if bpy is None:
-        raise RuntimeError("blendy.graphics.apply_decal must run inside Blender.")
+        raise RuntimeError("blenduh.graphics.apply_decal must run inside Blender.")
 
 
 def _finish_image(img, pack: bool):
@@ -722,7 +722,7 @@ def _image_from_u8(arr_u8, name: str, pack: bool = True):
     old = bpy.data.images.get(name)
     if old is not None:
         bpy.data.images.remove(old)
-    tmpdir = tempfile.mkdtemp(prefix="blendy_decal_")
+    tmpdir = tempfile.mkdtemp(prefix="blenduh_decal_")
     path = os.path.join(tmpdir, f"{name}.png")
     C.save_rgba_u8_png(arr_u8, path)
     img = bpy.data.images.load(path, check_existing=False)
@@ -808,11 +808,12 @@ def _base_material(obj, name):
     slots = getattr(obj.data, "materials", None)
     cur = slots[0] if slots is not None and len(slots) else None
     chain, m = [], cur
-    while m is not None and m.get("blendy_decal") and m.name not in chain:
+    while m is not None and C.get_tag(m, "decal") and m.name not in chain:
         chain.append(m.name)
+        base = C.get_tag(m, "decal_base", "")
         if m.name == name:
-            return bpy.data.materials.get(m.get("blendy_decal_base", "")) if m.get("blendy_decal_base") else None
-        m = bpy.data.materials.get(m.get("blendy_decal_base", ""))
+            return bpy.data.materials.get(base) if base else None
+        m = bpy.data.materials.get(base)
     return cur
 
 
@@ -877,7 +878,7 @@ def apply_decal(obj, canvas_or_path, plane: str = "XY", side=None, bounds=None, 
 
     # -- texture coordinates -------------------------------------------------------------
     tex = nodes.new("ShaderNodeTexImage")
-    tex.name = tex.label = "BlendyDecal_Image"
+    tex.name = tex.label = "BlenduhDecal_Image"
     tex.image = img
     tex.interpolation = "Linear"
     tex.extension = extension or ("REPEAT" if use_uv else "CLIP")
@@ -885,7 +886,7 @@ def apply_decal(obj, canvas_or_path, plane: str = "XY", side=None, bounds=None, 
     tcoord = None
     if use_uv:
         uvn = nodes.new("ShaderNodeUVMap")
-        uvn.name = "BlendyDecal_UV"
+        uvn.name = "BlenduhDecal_UV"
         uvn.uv_map = uv_map or ""
         uvn.location = (ox + 600, oy)
         links.new(uvn.outputs["UV"], tex.inputs["Vector"])
@@ -896,7 +897,7 @@ def apply_decal(obj, canvas_or_path, plane: str = "XY", side=None, bounds=None, 
         if len(bnds) != 4 or bnds[1] <= bnds[0] or bnds[3] <= bnds[2]:
             raise ValueError(f"apply_decal bounds must be (u_min, u_max, v_min, v_max) increasing, got {bnds}")
         tcoord = nodes.new("ShaderNodeTexCoord")
-        tcoord.name = "BlendyDecal_Coords"
+        tcoord.name = "BlenduhDecal_Coords"
         tcoord.location = (ox, oy)
         sep = nodes.new("ShaderNodeSeparateXYZ")
         sep.location = (ox + 200, oy)
@@ -908,7 +909,7 @@ def apply_decal(obj, canvas_or_path, plane: str = "XY", side=None, bounds=None, 
         for k, (ax, lo, size, mirror) in enumerate(((u_ax, bnds[0], su, flip), (v_ax, bnds[2], sv, False))):
             mm = nodes.new("ShaderNodeMath")
             mm.operation = "MULTIPLY_ADD"
-            mm.name = f"BlendyDecal_{'UV'[k]}"
+            mm.name = f"BlenduhDecal_{'UV'[k]}"
             mm.location = (ox + 400, oy - 160 * k)
             links.new(sep.outputs[ax], mm.inputs[0])
             if mirror:  # u' = 1 - (p - lo) / size
@@ -924,10 +925,10 @@ def apply_decal(obj, canvas_or_path, plane: str = "XY", side=None, bounds=None, 
     if side is not None:
         if tcoord is None:
             tcoord = nodes.new("ShaderNodeTexCoord")
-            tcoord.name = "BlendyDecal_Coords"
+            tcoord.name = "BlenduhDecal_Coords"
             tcoord.location = (ox, oy - 400)
         nsep = nodes.new("ShaderNodeSeparateXYZ")
-        nsep.name = "BlendyDecal_NormalSplit"
+        nsep.name = "BlenduhDecal_NormalSplit"
         nsep.location = (ox + 200, oy - 400)
         links.new(tcoord.outputs["Normal"], nsep.inputs["Vector"])
         if side == "BOTH":
@@ -943,7 +944,7 @@ def apply_decal(obj, canvas_or_path, plane: str = "XY", side=None, bounds=None, 
         ramp = nodes.new("ShaderNodeMath")  # clamp((n*sign - 0.5) * 20): 0 below 0.5, 1 above 0.55
         ramp.operation = "MULTIPLY_ADD"
         ramp.use_clamp = True
-        ramp.name = "BlendyDecal_Mask"
+        ramp.name = "BlenduhDecal_Mask"
         ramp.location = (ox + 600, oy - 400)
         links.new(comp, ramp.inputs[0])
         ramp.inputs[1].default_value = 20.0 * sign
@@ -951,7 +952,7 @@ def apply_decal(obj, canvas_or_path, plane: str = "XY", side=None, bounds=None, 
     fac = nodes.new("ShaderNodeMath")  # ink factor = alpha x face mask
     fac.operation = "MULTIPLY"
     fac.use_clamp = True
-    fac.name = fac.label = "BlendyDecal_Factor"
+    fac.name = fac.label = "BlenduhDecal_Factor"
     fac.location = (ox + 1150, oy - 300)
     links.new(tex.outputs["Alpha"], fac.inputs[0])
     if side is not None:
@@ -963,7 +964,7 @@ def apply_decal(obj, canvas_or_path, plane: str = "XY", side=None, bounds=None, 
     def mixer(kind, label, a_src, b_val=None, b_sock=None, y=0.0):
         mix = C.new_mix_node(tree, data_type=kind, blend_type="MIX", factor=0.0,
                              location=(bsdf.location.x - 260, bsdf.location.y + y))
-        mix.name = mix.label = f"BlendyDecal_{label}"
+        mix.name = mix.label = f"BlenduhDecal_{label}"
         links.new(factor_src, C.mix_socket(mix, "Factor"))
         _feed(tree, a_src, C.mix_socket(mix, "A"))
         if b_sock is not None:
@@ -998,16 +999,16 @@ def apply_decal(obj, canvas_or_path, plane: str = "XY", side=None, bounds=None, 
         mode = "ink"
 
     _assign_slot0(obj, mat)
-    mat["blendy_decal"] = True
-    mat["blendy_decal_mode"] = mode
-    mat["blendy_decal_image"] = img.name
-    mat["blendy_decal_base"] = base.name if base is not None else ""
-    mat["blendy_decal_mapping"] = "UV" if use_uv else "OBJECT_PLANAR"
-    mat["blendy_decal_plane"] = "" if use_uv else plane
-    mat["blendy_decal_side"] = side or ""
-    mat["blendy_decal_nodes"] = {"image": tex.name, "factor": fac.name}  # unique even when stacked
+    mat["blenduh_decal"] = True
+    mat["blenduh_decal_mode"] = mode
+    mat["blenduh_decal_image"] = img.name
+    mat["blenduh_decal_base"] = base.name if base is not None else ""
+    mat["blenduh_decal_mapping"] = "UV" if use_uv else "OBJECT_PLANAR"
+    mat["blenduh_decal_plane"] = "" if use_uv else plane
+    mat["blenduh_decal_side"] = side or ""
+    mat["blenduh_decal_nodes"] = {"image": tex.name, "factor": fac.name}  # unique even when stacked
     if bnds is not None:
-        mat["blendy_decal_bounds"] = bnds
+        mat["blenduh_decal_bounds"] = bnds
         w, h = img.size
-        mat["blendy_decal_aspect_ratio"] = ((bnds[1] - bnds[0]) / (bnds[3] - bnds[2])) / (w / h) if h else 0.0
+        mat["blenduh_decal_aspect_ratio"] = ((bnds[1] - bnds[0]) / (bnds[3] - bnds[2])) / (w / h) if h else 0.0
     return mat

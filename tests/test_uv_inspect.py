@@ -1,4 +1,4 @@
-"""Live Blender 5.3.1 verification for blendy.uv_inspect (Tool 4).
+"""Live Blender 5.3.1 verification for blenduh.uv_inspect (Tool 4).
 
 Run:
   /Applications/Blender.app/Contents/MacOS/blender --background --factory-startup \
@@ -22,7 +22,7 @@ TOOLS = os.path.join(os.path.dirname(HERE), "skills", "blender-production", "too
 sys.path.insert(0, TOOLS)
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blendy_uv_test_")
+OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blenduh_uv_test_")
 os.makedirs(OUT, exist_ok=True)
 
 import bmesh  # noqa: E402
@@ -69,10 +69,10 @@ with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
     warnings.simplefilter("error", DeprecationWarning)
 
-    import blendy as B
-    from blendy import uv_inspect as U
+    import blenduh as B
+    from blenduh import uv_inspect as U
 
-    check("verbs exported on blendy", all(hasattr(B, n) for n in
+    check("verbs exported on blenduh", all(hasattr(B, n) for n in
           ("analyze_uvs", "smart_unwrap_and_pack", "rasterize_uv_layout", "render_uv_diagnostic")))
     B.new_scene(engine="CYCLES", seed=3)
     scene = bpy.context.scene
@@ -98,7 +98,7 @@ with warnings.catch_warnings(record=True) as caught:
     check("named missing layer -> UV_MISSING", codes(v_uvmissing_layer)[:1] == ["UV_MISSING"])
 
     print("== 1b. respect_authored")
-    plane["blendy_uv_authored"] = True
+    plane["blenduh_uv_authored"] = True
     uv_before = np.empty(len(plane.data.loops) * 2, np.float32)
     plane.data.uv_layers.active.uv.foreach_get("vector", uv_before)
     r = B.smart_unwrap_and_pack(plane)
@@ -254,9 +254,9 @@ with warnings.catch_warnings(record=True) as caught:
     check("2D layout written", d["layout"] is not None and os.path.isfile(d["layout"]["path"]))
     for key in snap0:
         check(f"restored: {key}", snap0[key] == snap1[key], f"{snap0[key]} -> {snap1[key]}")
-    check("no BlendyUVStretch left / no temp datablocks",
-          "BlendyUVStretch" not in sph_ref.data.color_attributes
-          and not any(n.name.startswith("Blendy_") for coll in (bpy.data.materials, bpy.data.images,
+    check("no BlenduhUVStretch left / no temp datablocks",
+          "BlenduhUVStretch" not in sph_ref.data.color_attributes
+          and not any(n.name.startswith("Blenduh_") for coll in (bpy.data.materials, bpy.data.images,
                                                                 bpy.data.scenes, bpy.data.worlds, bpy.data.objects)
                       for n in coll))
     sheet = B.load_image_rgba_u8(d["path"])

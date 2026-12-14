@@ -9,7 +9,7 @@
 
 ## 1. Lens choice (36 mm full frame, `sensor_fit='AUTO'`)
 
-| Focal | H-FOV (16:9) | Use | f-stop (blendy `auto_dof` picks f/5.6–f/16) |
+| Focal | H-FOV (16:9) | Use | f-stop (blenduh `auto_dof` picks f/5.6–f/16) |
 |---|---|---|---|
 | 18–24 mm | 90–74° | architecture interiors and exteriors, cramped spaces | f/8–f/11 or DOF off; **pitch 0 + shift** |
 | 28–35 mm | 65–54° | environments, room vignettes, establishing shots | f/4–f/8 |
@@ -48,7 +48,7 @@ B.animate_camera(cam, keys=[{"frame": 1, "azimuth": 25, "elevation": 18, "distan
 
 | Trap | Fix |
 |---|---|
-| `cam.data.angle_x/angle_y` ignore render aspect (report 27° when 16:9 shows 22.9°) | derive FOV from `cam.data.view_frame(scene=scene)` (blendy does) |
+| `cam.data.angle_x/angle_y` ignore render aspect (report 27° when 16:9 shows 22.9°) | derive FOV from `cam.data.view_frame(scene=scene)` (blenduh does) |
 | `shift_x/shift_y` are normalised to the **fitted (longest)** dimension; +shift moves the subject left/down | `frame(..., rule_of_thirds=)` handles it |
 | `dof.focus_object` silently overrides `focus_distance` | clear `focus_object = None` before animating rack focus |
 | `FModifierNoise.blend_type` defaults to `'REPLACE'`, wiping the move | `'ADD'` (`animate_camera(handheld=)` sets it) |
@@ -67,8 +67,8 @@ B.review("out/pass2")                                  # stage 2+: materials (in
 B.deliver("out/final")                                 # final.png 1920x1080/128, scene.blend, deliver_report.json
 ```
 
-- **UV gating:** `review` / `deliver` run UV FAIL gates only on hero meshes whose materials sample UVs (Image Texture, Texture Coordinate `UV`, UV Map, tangent-space normal map) or are tagged `obj["blendy_require_uv"] = True`. Object-space procedural parts (every `B.material` preset by default) are skipped and listed in `report["audits"]["uv_skipped_object_space"]`; `include_uv=True` audits every hero mesh.
-- **Volumes in CLAY / masks:** volume-only objects (a `VOLUME` object, `obj["blendy_volume"] = True`, or a mesh whose materials have a linked Volume and no Surface) are hidden in clay renders, the CLAY panel and `render_hero_mask`, so mist cubes never become opaque blocks or zero the hero mask.
+- **UV gating:** `review` / `deliver` run UV FAIL gates only on hero meshes whose materials sample UVs (Image Texture, Texture Coordinate `UV`, UV Map, tangent-space normal map) or are tagged `obj["blenduh_require_uv"] = True`. Object-space procedural parts (every `B.material` preset by default) are skipped and listed in `report["audits"]["uv_skipped_object_space"]`; `include_uv=True` audits every hero mesh.
+- **Volumes in CLAY / masks:** volume-only objects (a `VOLUME` object, `obj["blenduh_volume"] = True`, or a mesh whose materials have a linked Volume and no Surface) are hidden in clay renders, the CLAY panel and `render_hero_mask`, so mist cubes never become opaque blocks or zero the hero mask.
 - **`review` sheet:** HERO (scene camera) · CLAY (same camera, neutral override) · DETAIL (100 mm close-up on the top-front edge, DOF off) · OVERVIEW (35 mm, 55° elevation, for grounding and scale). It runs every audit, writes `report.json` with `accepted: False`, and prints a ≤ 15-line verdict. The token appears only in the image.
 - CLI: `blender_cli.py review scene.blend --out DIR [--clay] [--include-uv] [--include-motion]`, `blender_cli.py accept DIR TOKEN --defects "1. ...; 2. ...; 3. ..."`, `blender_cli.py deliver scene.blend --out DIR [--mp4]` (exits 2 on any FAIL).
 - Image codes: `IMG_SUBJECT_DARK` / `IMG_SUBJECT_BRIGHT` (hero p50 outside 0.14–0.72), `IMG_HIGHLIGHTS_CLIPPED` (> 3.5%), `IMG_SHADOWS_CRUSHED` (> 15%), `IMG_HERO_CROPPED`, `IMG_HERO_TOO_SMALL`, `IMG_LOW_CONTRAST`, `IMG_FLAT_SILHOUETTE`, `IMG_SATURATED_HIGHLIGHTS`, `IMG_BLANK`.
@@ -84,7 +84,7 @@ B.deliver("out/final")                                 # final.png 1920x1080/128
 | Volumetric god rays as the hero | Cycles + OIDN, ≥ 128 spp | EEVEE needs `use_volumetric_shadows` and a tight `volumetric_end` |
 | Silhouette and composition checks only | Workbench, or `B.render(clay=True)` | ~1 s |
 
-**Cycles settings blendy applies** (`B.configure_render_engine`):
+**Cycles settings blenduh applies** (`B.configure_render_engine`):
 - `device='GPU'` after `refresh_devices()`, with a `has_active_device()` guard. Factory startup is CPU, and GPU with no device silently falls back to CPU.
 - `denoiser='OPENIMAGEDENOISE'` with `RGB_ALBEDO_NORMAL` guides and `denoising_use_gpu=True` (the default False costs 1.7×).
 - `use_light_tree=True` (off = 2.3× slower); adaptive threshold 0.05/0.02/0.01 per tier.
@@ -92,7 +92,7 @@ B.deliver("out/final")                                 # final.png 1920x1080/128
 - On macOS, only `'METAL'` and OIDN exist; CUDA/OptiX/HIP raise `TypeError`.
 
 **EEVEE (5.3.1):**
-- The engine id is `BLENDER_EEVEE` (`BLENDER_EEVEE_NEXT` raises). `use_raytracing` is off by default; blendy turns it on.
+- The engine id is `BLENDER_EEVEE` (`BLENDER_EEVEE_NEXT` raises). `use_raytracing` is off by default; blenduh turns it on.
 - `use_gtao`, `use_bloom`, `use_ssr`, `use_soft_shadows`, `shadow_cube_size` and `eevee.use_motion_blur` are gone. Bloom is the compositor Glare node, AO is Fast GI, motion blur is `render.use_motion_blur`.
 - Fast-GI enums differ by engine: Cycles `REPLACE`/`ADD`, EEVEE `AMBIENT_OCCLUSION_ONLY`/`GLOBAL_ILLUMINATION`.
 
@@ -104,7 +104,7 @@ B.compositor_post(bloom=0.12, contrast=0.2, warm_highlights=True)   # night or n
 B.compositor_post(bloom=0.0, dispersion=0.0, vignette=0.08)         # brand-accurate product, no glow
 ```
 
-Chain: Glare `Bloom` (Quality High, Highlights Smoothness 0.25, Clamp Highlights at 12) → Lens Distortion `Radial` (`Fit=True`) → optional FILMLIKE S-curve → optional Lift/Gamma/Gain split-tone → resolution-independent `ImageCoordinates` vignette. Reruns replace the `BlendyPost` effect.
+Chain: Glare `Bloom` (Quality High, Highlights Smoothness 0.25, Clamp Highlights at 12) → Lens Distortion `Radial` (`Fit=True`) → optional FILMLIKE S-curve → optional Lift/Gamma/Gain split-tone → resolution-independent `ImageCoordinates` vignette. Reruns replace the `BlenduhPost` effect.
 
 | Control | Range | Rule |
 |---|---|---|
@@ -126,11 +126,11 @@ Chain: Glare `Bloom` (Quality High, Highlights Smoothness 0.25, Clamp Highlights
 
 | View transform + look | When |
 |---|---|
-| `AgX` + `AgX - Medium High Contrast` | default (blendy `new_scene`); emissive orange stays orange |
+| `AgX` + `AgX - Medium High Contrast` | default (blenduh `new_scene`); emissive orange stays orange |
 | `AgX - Punchy` | moody product, golden hour |
 | `AgX - Base Contrast` | daylight architecture, heavy grading later |
 | `Khronos PBR Neutral` + `None` | brand-exact colours, e-commerce |
 | `False Color` | exposure diagnosis only |
-| `Standard` | never for photoreal (hard clip at 1.0); blendy uses it only for UV diagnostics |
+| `Standard` | never for photoreal (hard clip at 1.0); blenduh uses it only for UV diagnostics |
 
 AgX looks need the `"AgX - "` prefix. Never use `view_settings.gamma` or a Tonemap node to fix darkness: correct exposure in linear. Use 16-bit PNG for dark gradients and fog (8-bit bands), `render.dither_intensity = 1.0`. Video: `image_settings.media_type = 'VIDEO'` **before** `file_format = 'FFMPEG'` (`B.render_mp4` does this).

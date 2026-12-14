@@ -1,7 +1,7 @@
 # Blender 5.3.1 API Traps & Visual Audit
 
 > **TL;DR**
-> 1. Most LLM Blender priors are 3.6/4.x. The 25 traps below either crash or, worse, silently do nothing. Route around them with blendy verbs, which already use the 5.3.1 paths.
+> 1. Most LLM Blender priors are 3.6/4.x. The 25 traps below either crash or, worse, silently do nothing. Route around them with blenduh verbs, which already use the 5.3.1 paths.
 > 2. Always run headless Blender with `--python-exit-code` (blender_cli does): without it a traceback exits 0 and a crashed build reads as success.
 > 3. Never "fix" a crash by deleting the ambitious part. Look up the dead call here and use the live one.
 > 4. Numbers catch broken; eyes judge good. Open `sheet.png`, name three visible defects, and fix the worst one per pass.
@@ -40,13 +40,13 @@
 **Also gone or misleading**
 - `light.use_contact_shadow`; `obj.cycles_visibility.camera` (now `obj.visible_camera`); the `GPENCIL` type (now `GREASEPENCIL`).
 - `hasattr(bpy.ops.import_scene, "obj")` lies: it returns True. Test with `"obj" in dir(bpy.ops.import_scene)` instead (False).
-- Bundled Python 3.13 has `numpy` 2.x but **no** PIL, scipy, cv2 or matplotlib. Use `bpy.data.images` + numpy (blendy's canvas helpers: `B.load_image_rgba_u8`, `B.save_rgba_u8_png`).
+- Bundled Python 3.13 has `numpy` 2.x but **no** PIL, scipy, cv2 or matplotlib. Use `bpy.data.images` + numpy (blenduh's canvas helpers: `B.load_image_rgba_u8`, `B.save_rgba_u8_png`).
 - Dynamic enums (`denoiser`, `look`, `compute_device_type`) under-report in `bl_rna`, so try-set instead of reading `enum_items`.
 - `mat.blend_method` still exists and silently accepts `'CLIP'`. Only `surface_render_method` drives 5.x rendering.
 
 **Introspect before guessing** (each line verified in 5.3.1):
 ```python
-print(B.api_sheet())                                     # live blendy signatures; CLI: blender_cli.py api
+print(B.api_sheet())                                     # live blenduh signatures; CLI: blender_cli.py api
 bpy.app.version                                          # (5, 3, 1)
 "volume_bounces" in scene.cycles.bl_rna.properties       # does this property exist?
 bpy.types.ShaderNodeTexNoise.bl_rna.properties["noise_type"].enum_items.keys()   # static enum values

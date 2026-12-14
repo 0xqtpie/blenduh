@@ -1,4 +1,4 @@
-"""blendy.uv_inspect — Tool 4: UV stretch / overlap / texel analyzer, SLIM unwrap, heatmaps.
+"""blenduh.uv_inspect — Tool 4: UV stretch / overlap / texel analyzer, SLIM unwrap, heatmaps.
 
 Verified against Blender 5.3.1. Public verbs:
 
@@ -596,9 +596,9 @@ def analyze_uvs(obj, uv_layer=None, texture_size=2048, area_p95_limit=1.45,
                       "message": f"{ov:.3f}% of covered UV pixels overlap",
                       "fix": "bpy.ops.uv.pack_islands(margin=0.015)"})
     if oob:
-        # blendy.geometry STRIP layouts tile on purpose (u wraps 0..1, v = metric arc length):
+        # blenduh.geometry STRIP layouts tile on purpose (u wraps 0..1, v = metric arc length):
         # outside [0,1] is the design there, so it is a warning (bake with uv_fit="ATLAS").
-        tiling = obj.get("blendy_uv_layout") == "STRIP"
+        tiling = C.get_tag(obj, "uv_layout") == "STRIP"
         item = {"code": "UV_OUT_OF_BOUNDS", "object": name, "value": oob, "limit": 0,
                 "message": f"{oob} tris outside [0,1] (spill {spill:.3f})"
                            + (" - tiling STRIP layout" if tiling else ""),
@@ -853,7 +853,7 @@ def smart_unwrap_and_pack(obj, method="MINIMUM_STRETCH", angle_limit_deg=66.0,
                           island_margin=0.015, respect_authored=True, iterations=10) -> dict:
     """Unwrap + pack ``obj`` and report ``{"before", "after", "improved", ...}``.
 
-    * ``respect_authored``: objects tagged ``obj["blendy_uv_authored"] = True`` whose UVs
+    * ``respect_authored``: objects tagged ``obj["blenduh_uv_authored"] = True`` whose UVs
       already pass ``analyze_uvs`` are left untouched (``skipped_authored=True``).
     * Scale is applied first (``_compat.apply_scale``); a ``'UVMap'`` layer is created when
       the mesh has none.
@@ -872,7 +872,7 @@ def smart_unwrap_and_pack(obj, method="MINIMUM_STRETCH", angle_limit_deg=66.0,
         raise TypeError(f"smart_unwrap_and_pack needs a MESH object, got {obj.type} ({obj.name}).")
 
     before = analyze_uvs(obj)
-    if respect_authored and bool(obj.get("blendy_uv_authored", False)) and before["ok"]:
+    if respect_authored and bool(C.get_tag(obj, "uv_authored", False)) and before["ok"]:
         return {"object": obj.name, "skipped_authored": True, "before": before, "after": before,
                 "improved": False, "method": None, "seams": None, "fallback": None}
 
@@ -915,8 +915,8 @@ def smart_unwrap_and_pack(obj, method="MINIMUM_STRETCH", angle_limit_deg=66.0,
         ts.use_uv_select_sync = True
 
         _run_uv_ops(obj, method, angle_limit_deg, island_margin, iterations)
-        if "blendy_uv_layout" in obj:  # re-packed into [0,1]^2: no longer a tiling strip
-            obj["blendy_uv_layout"] = "PACKED"
+        if C.has_tag(obj, "uv_layout"):  # re-packed into [0,1]^2: no longer a tiling strip
+            obj["blenduh_uv_layout"] = "PACKED"
         after = analyze_uvs(obj)
         zs = after["stats"].get("zero_area_pct_3d", 0.0)
         if method != "SMART_PROJECT" and (zs > 5.0 or after["stats"].get("valid_tris", 0) == 0):
@@ -1109,9 +1109,9 @@ def _face_heat(obj, uv_name):
 
 
 def _make_checker_material(uv_name, res=1024):
-    img = bpy.data.images.new("Blendy_UVColorGrid", width=res, height=res, alpha=False)
+    img = bpy.data.images.new("Blenduh_UVColorGrid", width=res, height=res, alpha=False)
     img.generated_type = "COLOR_GRID"          # must be set after creation in 5.3.1
-    mat = bpy.data.materials.new("Blendy_UVCheckerMat")
+    mat = bpy.data.materials.new("Blenduh_UVCheckerMat")
     nt = C.ensure_material_nodes(mat)
     nt.nodes.clear()
     n_uv = nt.nodes.new("ShaderNodeUVMap")
@@ -1143,7 +1143,7 @@ def _make_checker_material(uv_name, res=1024):
 
 
 def _make_heatmap_material(attr_name):
-    mat = bpy.data.materials.new("Blendy_UVStretchMat")
+    mat = bpy.data.materials.new("Blenduh_UVStretchMat")
     nt = C.ensure_material_nodes(mat)
     nt.nodes.clear()
     n_attr = nt.nodes.new("ShaderNodeAttribute")
@@ -1209,7 +1209,7 @@ def render_uv_diagnostic(obj, output_path, mode="BOTH", quality="draft", layout_
 
     ``mode``: ``"CHECKER"`` (COLOR_GRID image through ``ShaderNodeUVMap`` on the inspected
     UV layer), ``"HEATMAP"`` (per-face ``max(K, area stretch)`` written to a ``CORNER`` +
-    ``FLOAT_COLOR`` attribute ``BlendyUVStretch``: 1.0 blue, 1.25 green, 1.6 yellow,
+    ``FLOAT_COLOR`` attribute ``BlenduhUVStretch``: 1.0 blue, 1.25 green, 1.6 yellow,
     >= 2.2 red, magenta = flipped / zero-area; ``ShaderNodeAttribute -> Emission``) or
     ``"BOTH"``. ``layout_2d_path`` additionally writes ``rasterize_uv_layout`` there and
     adds it as a third ``2D UV LAYOUT`` panel.
@@ -1246,26 +1246,26 @@ def render_uv_diagnostic(obj, output_path, mode="BOTH", quality="draft", layout_
     added_slot = False
     saved_active_color = getattr(me.color_attributes, "active_color_name", None)
     saved_default_color = getattr(me.color_attributes, "default_color_name", None)
-    attr_name = "BlendyUVStretch"
+    attr_name = "BlenduhUVStretch"
     prior_attr = None
     if attr_name in me.color_attributes:
         a = me.color_attributes[attr_name]
         prior_attr = (a.data_type, a.domain, np.empty(len(a.data) * 4, np.float32))
         a.data.foreach_get("color", prior_attr[2])
-    tmp_dir = tempfile.mkdtemp(prefix="blendy_uvdiag_")
+    tmp_dir = tempfile.mkdtemp(prefix="blenduh_uvdiag_")
     temp = {"materials": [], "images": [], "scene": None, "camera": None, "world": None}
     panels, labels = [], []
     try:
         # --- isolated render scene ---
-        sc = bpy.data.scenes.new("Blendy_UVDiagScene")
+        sc = bpy.data.scenes.new("Blenduh_UVDiagScene")
         temp["scene"] = sc
         sc.collection.objects.link(obj)
-        cam_data = bpy.data.cameras.new("Blendy_UVDiagCam")
-        cam = bpy.data.objects.new("Blendy_UVDiagCam", cam_data)
+        cam_data = bpy.data.cameras.new("Blenduh_UVDiagCam")
+        cam = bpy.data.objects.new("Blenduh_UVDiagCam", cam_data)
         temp["camera"] = (cam, cam_data)
         sc.collection.objects.link(cam)
         sc.camera = cam
-        world = bpy.data.worlds.new("Blendy_UVDiagWorld")
+        world = bpy.data.worlds.new("Blenduh_UVDiagWorld")
         temp["world"] = world
         wt = C.ensure_world_nodes(world)
         bg = next((n for n in wt.nodes if n.bl_idname == "ShaderNodeBackground"), None)

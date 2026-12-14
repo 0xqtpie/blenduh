@@ -1,4 +1,4 @@
-"""blendy — production Blender 5.x toolkit: ``import blendy as B``.
+"""blenduh — production Blender 5.x toolkit: ``import blenduh as B``.
 
 One flat verb surface over the verified ``_compat`` foundation and the eight tools:
 
@@ -17,7 +17,7 @@ One flat verb surface over the verified ``_compat`` foundation and the eight too
 
 ``B.hero`` is an alias of ``B.hero_objects``. ``B.api_sheet()`` prints the one-line-per-verb
 cheat sheet generated from the code itself. Because the verb ``B.camera`` shadows the
-``blendy.camera`` submodule attribute, the tool modules are reachable as ``B.tools.<name>``.
+``blenduh.camera`` submodule attribute, the tool modules are reachable as ``B.tools.<name>``.
 A missing tool module is skipped; a broken one raises.
 """
 
@@ -47,7 +47,7 @@ for _name in TOOL_MODULES:
     setattr(tools, _name, _mod)
     for _verb in getattr(_mod, "__all__", ()):
         if _verb in __all__ and globals()[_verb] is not getattr(_mod, _verb):
-            raise ImportError(f"blendy: verb {_verb!r} exported by two modules")
+            raise ImportError(f"blenduh: verb {_verb!r} exported by two modules")
         globals()[_verb] = getattr(_mod, _verb)
         if _verb not in __all__:
             __all__.append(_verb)

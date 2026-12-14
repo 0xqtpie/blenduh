@@ -1,10 +1,10 @@
-"""blendy.geometry — Tool 1: smooth production geometry, placement, arrays, fusion & audit.
+"""blenduh.geometry — Tool 1: smooth production geometry, placement, arrays, fusion & audit.
 
 Every builder is data-level BMesh (no edit-mode operators), idempotent (reruns replace the
 datablock by name via ``_compat.remove_if_exists`` — never ``.001``), works in metres and
 degrees, and authors its own right-handed UV map named ``'UVMap'`` (``U x V = +N`` on every
 face, zero flipped faces, seam-safe closing quads, arc-length metric ``v``) tagged
-``obj["blendy_uv_authored"] = True``.
+``obj["blenduh_uv_authored"] = True``.
 
 Builders:
     rounded_box / create_beveled_box   rounded-corner + edge-filleted box (band + cap UVs)
@@ -46,7 +46,7 @@ __all__ = [
 
 UV_NAME = "UVMap"
 _TAU = 2.0 * math.pi
-_CHART_LAYER = "blendy_uv_chart"
+_CHART_LAYER = "blenduh_uv_chart"
 _MESHABLE = {"MESH", "CURVE", "SURFACE", "FONT", "META"}
 _RAY_DIR = Vector((0.2672612, 0.5345225, 0.8017837))  # skewed: avoids grazing axis-aligned edges
 
@@ -296,7 +296,7 @@ def _new_object(name: str, bm, collection, kind: str):
     me.update()
     obj = bpy.data.objects.new(name, me)
     C.link_to_collection(obj, collection or "HERO")
-    obj["blendy_kind"] = kind
+    obj["blenduh_kind"] = kind
     return obj
 
 
@@ -1136,9 +1136,9 @@ def rounded_box(name: str, size=(1.0, 1.0, 1.0), corner_radius: float = 0.0,
         obj.data.set_sharp_from_angle(angle=math.radians(30.0))
     if weighted_normals:
         _add_weighted_normal(obj)
-    obj["blendy_uv_authored"] = True
-    obj["blendy_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
-    obj["blendy_params"] = {"size": [sx, sy, sz], "corner_radius": cr, "edge_bevel": e,
+    obj["blenduh_uv_authored"] = True
+    obj["blenduh_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
+    obj["blenduh_params"] = {"size": [sx, sy, sz], "corner_radius": cr, "edge_bevel": e,
                             "bevel_segments": segs, "rings": info["rings"]}
     return obj
 
@@ -1228,9 +1228,9 @@ def chamfered_cylinder(name: str, radius: float = 0.5, depth: float = 1.0, segme
     obj = _new_object(name, bm, collection, "chamfered_cylinder")
     if weighted_normals:
         _add_weighted_normal(obj)
-    obj["blendy_uv_authored"] = True
-    obj["blendy_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
-    obj["blendy_params"] = {"radius": r, "depth": h, "segments": N, "bevel_width": b,
+    obj["blenduh_uv_authored"] = True
+    obj["blenduh_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
+    obj["blenduh_params"] = {"radius": r, "depth": h, "segments": N, "bevel_width": b,
                             "knurl": knurl, "knurl_depth": float(knurl_depth) if knurl else 0.0,
                             "rings": info["rings"]}
     return obj
@@ -1279,9 +1279,9 @@ def lathe(name: str, profile_rz, segments: int = 64, interpolate: str = "CATMULL
                     smooth=smooth)
     uv_per_m = _finish_uvs(bm, uvl, uv_fit)
     obj = _new_object(name, bm, collection, "lathe")
-    obj["blendy_uv_authored"] = True
-    obj["blendy_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
-    obj["blendy_params"] = {"segments": info["segments"], "rings": info["rings"],
+    obj["blenduh_uv_authored"] = True
+    obj["blenduh_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
+    obj["blenduh_params"] = {"segments": info["segments"], "rings": info["rings"],
                             "thickness": t, "closed_loop": closed_loop,
                             "start_cap": info["start_cap"] or "", "end_cap": info["end_cap"] or "",
                             "uv_bands": info["uv_bands"], "uv_units_per_m": float(uv_per_m)}
@@ -1377,9 +1377,9 @@ def loft(name: str, rings, cyclic_u: bool = True, cyclic_v: bool = False, cap_en
         mod.levels = int(subdiv_levels)
         mod.render_levels = int(subdiv_levels)
         mod.uv_smooth = "PRESERVE_BOUNDARIES"
-    obj["blendy_uv_authored"] = True
-    obj["blendy_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
-    obj["blendy_params"] = {"rings": nr, "ring_points": M, "cyclic_u": bool(cyclic_u),
+    obj["blenduh_uv_authored"] = True
+    obj["blenduh_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
+    obj["blenduh_params"] = {"rings": nr, "ring_points": M, "cyclic_u": bool(cyclic_u),
                             "cyclic_v": bool(cyclic_v), "cap_ends": bool(cap_ends),
                             "uv_bands": len(bands), "uv_units_per_m": float(uv_per_m)}
     return obj
@@ -1416,9 +1416,9 @@ def extrude_profile(name: str, outline_xy, depth: float = 0.1, bevel_width: floa
         obj.data.set_sharp_from_angle(angle=math.radians(30.0))
     if weighted_normals:
         _add_weighted_normal(obj)
-    obj["blendy_uv_authored"] = True
-    obj["blendy_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
-    obj["blendy_params"] = {"depth": h, "bevel_width": b, "outline_points": info["outline_points"]}
+    obj["blenduh_uv_authored"] = True
+    obj["blenduh_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
+    obj["blenduh_params"] = {"depth": h, "bevel_width": b, "outline_points": info["outline_points"]}
     return obj
 
 
@@ -1508,9 +1508,9 @@ def pipe(name: str, points, radius: float = 0.01, profile_segments: int = 24,
     bm.normal_update()
     _finish_uvs(bm, uvl, uv_fit)
     obj = _new_object(name, bm, collection, "pipe")
-    obj["blendy_uv_authored"] = True
-    obj["blendy_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
-    obj["blendy_params"] = {"radius": r, "length": L, "profile_segments": M, "rings": len(rings),
+    obj["blenduh_uv_authored"] = True
+    obj["blenduh_uv_layout"] = str(uv_fit).upper()  # STRIP tiles on purpose (v may exceed 1)
+    obj["blenduh_params"] = {"radius": r, "length": L, "profile_segments": M, "rings": len(rings),
                             "cap_bevel": b}
     return obj
 
@@ -1600,8 +1600,8 @@ def fuse_organic(name: str, objects, voxel_size: float = 0.005, smooth_iteration
             C.remove_if_exists(nm, "OBJECT")
     obj = _new_object(name, bm, collection, "fuse_organic")
     obj.location = base
-    obj["blendy_fused_from"] = ",".join(src_names)
-    obj["blendy_voxel_size"] = vs
+    obj["blenduh_fused_from"] = ",".join(src_names)
+    obj["blenduh_voxel_size"] = vs
     return obj
 
 
@@ -1645,7 +1645,7 @@ def array(obj, count: int = 4, step=(0.1, 0.0, 0.0), radial_axis: str | None = N
         C.remove_if_exists(nm, "OBJECT")
         clone = obj.copy()
         clone.name = nm
-        clone["blendy_array_of"] = obj.name
+        clone["blenduh_array_of"] = obj.name
         if axis_key:
             rot = Matrix.Rotation(_TAU * i / count, 4, ax)
             clone.matrix_world = (Matrix.Translation(ctr) @ rot @ Matrix.Translation(-ctr)) @ base_mw
@@ -1657,7 +1657,7 @@ def array(obj, count: int = 4, step=(0.1, 0.0, 0.0), radial_axis: str | None = N
         out.append(clone)
     for i in range(count, 100):
         stale = bpy.data.objects.get(f"{obj.name}_{i:02d}")
-        if stale is not None and stale.get("blendy_array_of") == obj.name:
+        if stale is not None and C.get_tag(stale, "array_of") == obj.name:
             C.remove_if_exists(stale.name, "OBJECT")
     bpy.context.view_layer.update()
     return out
@@ -1693,7 +1693,7 @@ def boolean_cut(target, cutter, operation: str = "DIFFERENCE", solver: str = "AU
     empty, raises instead of ever leaving 0 faces, then welds, dissolves degenerate faces and
     recalculates outward normals. ``bevel_width > 0`` adds the Bevel + WeightedNormal stack.
     ``hide_cutter`` hides the cutter (render + viewport), moves it to ``CUTTERS`` and tags it
-    ``blendy_role = "cutter"`` so audits ignore it. Returns a report dict.
+    ``blenduh_role = "cutter"`` so audits ignore it. Returns a report dict.
     """
     if target.type != "MESH" or cutter.type not in _MESHABLE:
         raise TypeError("boolean_cut needs a MESH target and a mesh-like cutter.")
@@ -1733,7 +1733,7 @@ def boolean_cut(target, cutter, operation: str = "DIFFERENCE", solver: str = "AU
         add_mod(chosen)
     else:
         before = len(target.data.polygons)
-        marker = "blendy_from_target"  # 1 on the target's faces; faces made from the cutter get 0
+        marker = "blenduh_from_target"  # 1 on the target's faces; faces made from the cutter get 0
         attr = target.data.attributes.get(marker) or target.data.attributes.new(marker, "INT", "FACE")
         attr.data.foreach_set("value", [1] * len(target.data.polygons))
         result = None
@@ -1789,7 +1789,7 @@ def boolean_cut(target, cutter, operation: str = "DIFFERENCE", solver: str = "AU
     if bevel_width and bevel_width > 0:
         add_edge_bevel_and_weighted_normals(target, width=float(bevel_width), segments=2)
     if hide_cutter:
-        cutter["blendy_role"] = "cutter"
+        cutter["blenduh_role"] = "cutter"
         cutter.hide_render = True
         cutter.display_type = "WIRE"
         C.link_to_collection(cutter, "CUTTERS")
@@ -1917,7 +1917,7 @@ def emboss_text(name: str, text: str, size: float = 0.01, extrude: float = 0.000
     ob = bpy.data.objects.new(curve_name, cu)
     if not to_mesh:
         C.link_to_collection(ob, collection)
-        ob["blendy_kind"] = "emboss_text"
+        ob["blenduh_kind"] = "emboss_text"
         return ob
     bpy.context.scene.collection.objects.link(ob)
     try:
@@ -1946,7 +1946,7 @@ def emboss_text(name: str, text: str, size: float = 0.01, extrude: float = 0.000
     _box_project(bm, uvl)
     _finish_uvs(bm, uvl, "ATLAS")
     obj = _new_object(name, bm, collection, "emboss_text")
-    obj["blendy_text"] = str(text)
+    obj["blenduh_text"] = str(text)
     return obj
 
 
@@ -1960,9 +1960,9 @@ def add_edge_bevel_and_weighted_normals(obj, width: float = 0.005, segments: int
         raise TypeError(f"add_edge_bevel_and_weighted_normals needs a MESH, got {obj.type}.")
     C.apply_scale(obj)
     obj.data.shade_smooth()
-    bev = obj.modifiers.get("BlendyBevel")
+    bev = obj.modifiers.get("BlenduhBevel")
     if bev is None:
-        bev = obj.modifiers.new("BlendyBevel", "BEVEL")
+        bev = obj.modifiers.new("BlenduhBevel", "BEVEL")
     bev.offset_type = "OFFSET"
     bev.width = float(width)
     bev.segments = max(1, int(segments))
@@ -1993,7 +1993,7 @@ def _audit_targets(targets):
             targets = [targets]
         objs = [bpy.data.objects[t] if isinstance(t, str) else t for t in targets]
     return [o for o in objs if o is not None and o.type in _MESHABLE
-            and not o.hide_render and o.get("blendy_role") != "cutter"]
+            and not o.hide_render and C.get_tag(o, "role") != "cutter"]
 
 
 def _inspect(obj, dg) -> dict:
@@ -2192,16 +2192,16 @@ def audit_geometry(targets=None, ground_z: float = 0.0, float_tolerance: float =
     """Audit evaluated hero meshes; returns the shared verdict ``{ok, fails, warns, stats}``.
 
     FAIL codes: ``GEO_NON_MANIFOLD`` (boundary/wire/>2-face edges; WARN if the object sets
-    ``blendy_open_shell``), ``GEO_INCONSISTENT_NORMALS`` (neighbouring faces wound oppositely),
+    ``blenduh_open_shell``), ``GEO_INCONSISTENT_NORMALS`` (neighbouring faces wound oppositely),
     ``GEO_INVERTED_NORMALS`` (closed mesh with negative signed volume), ``GEO_DEGENERATE_FACES``
     (zero area), ``GEO_NEGATIVE_SCALE``, ``GEO_UNAPPLIED_SCALE`` (non-uniform; uniform = WARN),
     ``GEO_RAZOR_EDGES`` (> 35 % of sharp > 30° edge length unbeveled), ``GEO_PRIMITIVE_CUBE`` /
     ``GEO_PRIMITIVE_CYLINDER`` (untouched 8-vert box / n-gon-capped cylinder),
     ``GEO_FLOATING`` (not touching ground or any other part, gap > ``float_tolerance``; opt
-    out per object with ``blendy_allow_float``), ``GEO_BELOW_GROUND``, ``GEO_INTERPENETRATION``
+    out per object with ``blenduh_allow_float``), ``GEO_BELOW_GROUND``, ``GEO_INTERPENETRATION``
     (BVHTree.FromPolygons overlap deeper than ``penetration_tolerance``; parent/child pairs,
-    ``allow_pairs=[(a, b), ...]`` and objects with ``blendy_allow_overlap`` are exempt).
-    Backdrop objects (``blendy_role == 'backdrop'``) count as support surfaces.
+    ``allow_pairs=[(a, b), ...]`` and objects with ``blenduh_allow_overlap`` are exempt).
+    Backdrop objects (``blenduh_role == 'backdrop'``) count as support surfaces.
     """
     objs = _audit_targets(targets)
     dg = bpy.context.evaluated_depsgraph_get()
@@ -2229,7 +2229,7 @@ def audit_geometry(targets=None, ground_z: float = 0.0, float_tolerance: float =
             add("fail", "GEO_EMPTY", o, 0, "> 0 faces", f"rebuild {nm} (a boolean/remesh emptied it)")
             continue
         if info["non_manifold_edges"]:
-            lvl = "warn" if o.get("blendy_open_shell") else "fail"
+            lvl = "warn" if C.get_tag(o, "open_shell") else "fail"
             add(lvl, "GEO_NON_MANIFOLD", o, info["non_manifold_edges"], 0,
                 "close holes / cap ends (B.lathe(..., thickness=...), cap_ends=True) or weld")
         if info["inconsistent_edges"]:
@@ -2290,7 +2290,7 @@ def audit_geometry(targets=None, ground_z: float = 0.0, float_tolerance: float =
                 oa, ob = a["obj"], b["obj"]
                 key = tuple(sorted((oa.name, ob.name)))
                 exempt = (key in allowed or oa.parent == ob or ob.parent == oa
-                          or oa.get("blendy_allow_overlap") or ob.get("blendy_allow_overlap"))
+                          or C.get_tag(oa, "allow_overlap") or C.get_tag(ob, "allow_overlap"))
                 if not exempt:
                     fails.append({"code": "GEO_INTERPENETRATION", "object": f"{oa.name}<->{ob.name}",
                                   "value": round(c["depth"], 5), "limit": penetration_tolerance,
@@ -2308,7 +2308,7 @@ def audit_geometry(targets=None, ground_z: float = 0.0, float_tolerance: float =
             add("fail", "GEO_BELOW_GROUND", o, round(ground_z - min_z, 5), penetration_tolerance,
                 f"B.place({o.name}, on='ground')")
         grounded = abs(min_z - ground_z) <= float_tolerance
-        if grounded or touching[id(info)] or o.get("blendy_allow_float"):
+        if grounded or touching[id(info)] or C.get_tag(o, "allow_float"):
             continue
         others = [x for x in pool if x is not info]
         gap = _gap_below(info, others, ground_z)

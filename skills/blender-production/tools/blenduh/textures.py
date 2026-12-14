@@ -1,4 +1,4 @@
-"""blendy.textures — Tool 2: metre-scaled procedural PBR patterns for Blender 5.x.
+"""blenduh.textures — Tool 2: metre-scaled procedural PBR patterns for Blender 5.x.
 
 Everything here builds plain Shader Node graphs with verified Blender 5.3.1 APIs:
 
@@ -14,7 +14,7 @@ any unit-scale object. Apply object scale first (``_compat.apply_scale``), becau
 ignores it. ``coords="UV"`` / ``"GENERATED"`` treat one coordinate unit as ``uv_size_m`` metres.
 ``uv_dot_grid`` works in UV space by design (``repeat_u`` x ``repeat_v`` cells per UV tile).
 
-Public API (re-exported flat by ``import blendy as B``):
+Public API (re-exported flat by ``import blenduh as B``):
 
 * ``add_mapping_coords(mat, coord_type, scale_m, rotation_deg, scale_xyz)``
 * ``add_edge_wear_mask(mat, radius, ao_distance, noise_scale_m, strength)``
@@ -253,7 +253,7 @@ class _Graph:
         self.set(n, "Fac", fac)
         return _sock(n.outputs, "Color")
 
-    # -- textures (sizes in coordinate units, i.e. metres for blendy coords) --
+    # -- textures (sizes in coordinate units, i.e. metres for blenduh coords) --
     def noise(self, vec, size, detail=2.0, rough=0.5, lac=2.0, distortion=0.0, ntype="FBM",
               normalize=True, offset=None, gain=None):
         n = self.node("ShaderNodeTexNoise", noise_type=ntype, noise_dimensions="3D",
@@ -1258,7 +1258,7 @@ def build_pbr_pattern(mat, pattern, **params) -> dict:
     g = _Graph(mat)
     res = builder(g, bsdf, P)
     _auto_layout(tree)
-    mat["blendy_pattern"] = key
+    mat["blenduh_pattern"] = key
     preview = P.get("base_color") or P.get("tint")
     if preview is not None:
         mat.diffuse_color = parse_color(preview)

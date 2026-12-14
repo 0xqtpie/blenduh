@@ -1,10 +1,10 @@
-"""Live Blender 5.3.1 verification for blendy.materials (Tool 3).
+"""Live Blender 5.3.1 verification for blenduh.materials (Tool 3).
 
 Run:
   /Applications/Blender.app/Contents/MacOS/blender --background --factory-startup \
       --python-exit-code 3 --python tests/test_materials.py -- [out_dir]
 
-Covers every OpenPBR preset, the lazy ``blendy.textures`` integration (with a strict
+Covers every OpenPBR preset, the lazy ``blenduh.textures`` integration (with a strict
 SPEC-signature stand-in), all 7 lighting rigs (each rendered and measured), backdrops,
 the compositor post stack (rendered through ``scene.compositor_effects``), both audits and
 the shaderball calibration sheet. Every DeprecationWarning is an error and any other
@@ -27,7 +27,7 @@ TOOLS = os.path.join(os.path.dirname(HERE), "skills", "blender-production", "too
 sys.path.insert(0, TOOLS)
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blendy_materials_")
+OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blenduh_materials_")
 os.makedirs(OUT, exist_ok=True)
 
 import bmesh  # noqa: E402
@@ -125,9 +125,9 @@ with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
     warnings.simplefilter("error", DeprecationWarning)
 
-    import blendy as B
-    from blendy import _compat as C
-    from blendy import materials as M
+    import blenduh as B
+    from blenduh import _compat as C
+    from blenduh import materials as M
 
     print("== 0. module surface")
     for verb in ("create_material", "material", "light_rig", "backdrop", "compositor_post",
@@ -145,7 +145,7 @@ with warnings.catch_warnings(record=True) as caught:
     check("compositor_post() signature", list(sig.parameters) == ["scene", "bloom", "bloom_threshold", "dispersion",
                                                                   "vignette", "contrast", "warm_highlights"])
     textures_present = M._textures_module() is not None
-    print(f"  (blendy.textures present in this checkout: {textures_present})")
+    print(f"  (blenduh.textures present in this checkout: {textures_present})")
 
     # ------------------------------------------------------------------
     print("== 1. calibrated OpenPBR presets")
@@ -163,7 +163,7 @@ with warnings.catch_warnings(record=True) as caught:
         rough = bsdf.inputs["Roughness"]
         base = tuple(bsdf.inputs["Base Color"].default_value)
         met = bsdf.inputs["Metallic"].default_value
-        ok = rough.is_linked and bsdf.distribution == "MULTI_GGX" and mat["blendy_preset"] == p
+        ok = rough.is_linked and bsdf.distribution == "MULTI_GGX" and mat["blenduh_preset"] == p
         cls = spec["cls"]
         lo, hi = spec["roughness_range"]
         ok = ok and 0.0 <= lo < hi <= 1.0
@@ -180,7 +180,7 @@ with warnings.catch_warnings(record=True) as caught:
         if spec["props"].get("subsurface_method"):
             ok = ok and bsdf.subsurface_method == spec["props"]["subsurface_method"]
         check(f"preset {p:18s} calibrated", ok,
-              f"{cls} lum={lum(base):.3f} M={met} R=[{lo},{hi}] src={mat['blendy_texture_source']}")
+              f"{cls} lum={lum(base):.3f} M={met} R=[{lo},{hi}] src={mat['blenduh_texture_source']}")
     n_mats = len(bpy.data.materials)
     m1 = B.create_material("T_plastic_matte", "plastic_matte", color="#3366aa")
     check("rebuild in place: no .001, same datablock", len(bpy.data.materials) == n_mats
@@ -203,12 +203,12 @@ with warnings.catch_warnings(record=True) as caught:
     au = B.create_material("T_gold", "aged_brass", color=(1.2, 0.8, 0.3))
     check("metal F0 clamped <= 1", max(M._principled_of(au).inputs["Base Color"].default_value[:3]) <= 1.0)
     r3 = B.create_material("T_r03", "plastic_matte", roughness=0.30)
-    mr = r3.node_tree.nodes.get("Blendy_RoughnessRange")
+    mr = r3.node_tree.nodes.get("Blenduh_RoughnessRange")
     if mr is not None:
         mid = 0.5 * (mr.inputs["To Min"].default_value + mr.inputs["To Max"].default_value)
         check("roughness= re-centres the physical band", abs(mid - 0.30) < 1e-4 and mr.inputs["To Max"].default_value
               > mr.inputs["To Min"].default_value, f"mid={mid:.3f}")
-    lo_hi = tuple(r3["blendy_roughness_range"])
+    lo_hi = tuple(r3["blenduh_roughness_range"])
     check("roughness band stored on material", abs(0.5 * (lo_hi[0] + lo_hi[1]) - 0.30) < 1e-4, str(lo_hi))
     ov = B.create_material("T_ov", "plastic_gloss", coat_weight=0.5, **{"Coat Roughness": 0.04})
     b = M._principled_of(ov)
@@ -227,23 +227,23 @@ with warnings.catch_warnings(record=True) as caught:
           M._principled_of(g_solid).inputs["Thin Wall"].default_value is False
           and g_solid.thickness_mode == "SPHERE" and g_solid.use_raytrace_refraction)
     em = B.create_material("T_emit", "emissive", temp_k=2700, strength=4.0)
-    bb = em.node_tree.nodes.get("Blendy_Blackbody")
+    bb = em.node_tree.nodes.get("Blenduh_Blackbody")
     check("emissive temp_k -> Blackbody 2700 K, strength 4.0", bb is not None
           and bb.inputs["Temperature"].default_value == 2700 and M._principled_of(em).inputs["Emission Color"].is_linked
           and M._principled_of(em).inputs["Emission Strength"].default_value == 4.0)
     emc = B.create_material("T_emit_col", "emissive", color="#ff8800", strength=2.5)
     eb = M._principled_of(emc)
     check("emissive color= -> explicit Emission Color (no blackbody)",
-          emc.node_tree.nodes.get("Blendy_Blackbody") is None and not eb.inputs["Emission Color"].is_linked
+          emc.node_tree.nodes.get("Blenduh_Blackbody") is None and not eb.inputs["Emission Color"].is_linked
           and eb.inputs["Emission Color"].default_value[0] > eb.inputs["Emission Color"].default_value[2]
           and lum(eb.inputs["Base Color"].default_value) < 0.1)
     mag = B.create_material("T_magma", "obsidian_magma")
     check("obsidian_magma has emissive cracks", M._principled_of(mag).inputs["Emission Strength"].is_linked
           or M._principled_of(mag).inputs["Emission Strength"].default_value > 0)
     imp = B.create_material("T_imp", "painted_metal", wear=0.3, smudge=0.4, dust=0.5)
-    check("wear/smudge/dust applied", imp["blendy_imperfections"] in ("textures", "inline")
-          and (imp["blendy_imperfections"] == "textures" or M._principled_of(imp).inputs["Sheen Weight"].default_value > 0.1),
-          imp["blendy_imperfections"])
+    check("wear/smudge/dust applied", imp["blenduh_imperfections"] in ("textures", "inline")
+          and (imp["blenduh_imperfections"] == "textures" or M._principled_of(imp).inputs["Sheen Weight"].default_value > 0.1),
+          imp["blenduh_imperfections"])
 
     print("== 3. material() targets: Object / list / name")
     s1 = uv_sphere("Body", (0, 0, 0.5))
@@ -259,9 +259,9 @@ with warnings.catch_warnings(record=True) as caught:
           and mn.users == 0)
     B.material(s1, "brushed_steel", name="Body_anodized_aluminum")
     check("re-assign replaces slot 0 (no extra slots)", len(s1.material_slots) == 1
-          and s1.material_slots[0].material["blendy_preset"] == "brushed_steel")
+          and s1.material_slots[0].material["blenduh_preset"] == "brushed_steel")
 
-    print("== 4. lazy blendy.textures integration (strict SPEC-signature stand-in)")
+    print("== 4. lazy blenduh.textures integration (strict SPEC-signature stand-in)")
     calls = []
 
     def build_pbr_pattern(mat, pattern, **params):
@@ -277,12 +277,12 @@ with warnings.catch_warnings(record=True) as caught:
         calls.append(("add_imperfections", mat.name, wear, smudge, dust, scale_m))
         return {}
 
-    real_mod = sys.modules.get("blendy.textures")
-    fake = types.ModuleType("blendy.textures")
+    real_mod = sys.modules.get("blenduh.textures")
+    fake = types.ModuleType("blenduh.textures")
     fake.build_pbr_pattern = build_pbr_pattern
     fake.add_imperfections = add_imperfections
     if real_mod is None:
-        sys.modules["blendy.textures"] = fake
+        sys.modules["blenduh.textures"] = fake
         had_attr = hasattr(B, "textures")
         B.textures = fake
         try:
@@ -295,17 +295,17 @@ with warnings.catch_warnings(record=True) as caught:
                   calls[1] == ("add_imperfections", "T_fake_steel", 0.2, 0.1, 0.05, 0.03), str(calls[1]))
             check("pattern roughness kept (no duplicate inline network)",
                   ft.node_tree.nodes.get("FakeTexturesPattern") is not None
-                  and ft.node_tree.nodes.get("Blendy_RoughnessRange") is None
-                  and ft["blendy_texture_source"] == "textures" and ft["blendy_imperfections"] == "textures")
+                  and ft.node_tree.nodes.get("Blenduh_RoughnessRange") is None
+                  and ft["blenduh_texture_source"] == "textures" and ft["blenduh_imperfections"] == "textures")
             check("preset without pattern falls back to inline breakup",
-                  fp["blendy_texture_source"] == "inline" and fp.node_tree.nodes.get("Blendy_RoughnessRange") is not None
+                  fp["blenduh_texture_source"] == "inline" and fp.node_tree.nodes.get("Blenduh_RoughnessRange") is not None
                   and len(calls) == 2)
         finally:
-            del sys.modules["blendy.textures"]
+            del sys.modules["blenduh.textures"]
             if not had_attr:
                 del B.textures
-        check("without blendy.textures -> clean inline fallback", M._textures_module() is None and
-              B.create_material("T_after", "brushed_steel")["blendy_texture_source"] == "inline")
+        check("without blenduh.textures -> clean inline fallback", M._textures_module() is None and
+              B.create_material("T_after", "brushed_steel")["blenduh_texture_source"] == "inline")
     else:
         sig_b = inspect.signature(real_mod.build_pbr_pattern)
         sig_i = inspect.signature(real_mod.add_imperfections)
@@ -313,7 +313,7 @@ with warnings.catch_warnings(record=True) as caught:
         check("real textures.add_imperfections signature", list(sig_i.parameters)[:5] ==
               ["mat", "wear", "smudge", "dust", "scale_m"])
         rt = B.create_material("T_real_steel", "brushed_steel", wear=0.2)
-        check("real textures path used", rt["blendy_texture_source"] == "textures"
+        check("real textures path used", rt["blenduh_texture_source"] == "textures"
               and M._principled_of(rt).inputs["Roughness"].is_linked)
 
     # ------------------------------------------------------------------
@@ -325,7 +325,7 @@ with warnings.catch_warnings(record=True) as caught:
     floor = co[np.abs(co[:, 2]) < 1e-9]
     check("sweep: floor exactly at z=0", len(floor) >= 4 and co[:, 2].min() > -1e-9)
     check("sweep: in SET, role backdrop, excluded from heroes", sw.users_collection[0].name == "SET"
-          and sw["blendy_role"] == "backdrop" and sw not in B.hero_objects())
+          and sw["blenduh_role"] == "backdrop" and sw not in B.hero_objects())
     # profile smoothness: consecutive edge directions along the YZ profile turn <= 5 deg
     prof = sorted({(round(c[1], 6), round(c[2], 6)) for c in co if c[0] < 0}, key=lambda p: (p[1], p[0]))
     dirs = [np.subtract(prof[i + 1], prof[i]) for i in range(len(prof) - 1)]
@@ -340,7 +340,7 @@ with warnings.catch_warnings(record=True) as caught:
           and any(m.type == "SOLIDIFY" for m in sw.modifiers))
     bcol = M._principled_of(sw.data.materials[0]).inputs["Base Color"].default_value
     check("sweep: default #14161a material (albedo lifted to legal >= 0.02)", 0.0199 < lum(bcol) < 0.03
-          and sw.data.materials[0].node_tree.nodes.get("Blendy_RoughnessRange") is not None)
+          and sw.data.materials[0].node_tree.nodes.get("Blenduh_RoughnessRange") is not None)
     B.backdrop("sweep", subject=hero)
     check("sweep rerun idempotent", "Backdrop_Sweep.001" not in bpy.data.objects
           and "Backdrop_Sweep.001" not in bpy.data.meshes)
@@ -350,7 +350,7 @@ with warnings.catch_warnings(record=True) as caught:
         check(f"{kind}: top exactly at z=0, real thickness, beveled", abs(hi.z) < 1e-6 and lo.z < -0.02
               and any(m.type == "BEVEL" for m in sl.modifiers) and hi.x - lo.x > 1.0,
               f"top={hi.z:.2e} bottom={lo.z:.3f} width={hi.x - lo.x:.2f}")
-    check("table uses material_preset", bpy.data.objects["Backdrop_Table"].data.materials[0]["blendy_preset"] == "walnut_wood")
+    check("table uses material_preset", bpy.data.objects["Backdrop_Table"].data.materials[0]["blenduh_preset"] == "walnut_wood")
     check("unknown backdrop kind -> KeyError", raises(KeyError, B.backdrop, "infinity") is not None)
 
     # ------------------------------------------------------------------
@@ -369,7 +369,7 @@ with warnings.catch_warnings(record=True) as caught:
         B.backdrop("ground" if sky else "sweep", color="#8a8a88" if sky else "#14161a", subject=[ha, hb])
         rig = B.light_rig(preset, subject=[ha, hb])
         rig2 = B.light_rig(preset, subject=[ha, hb])  # idempotent rerun
-        names = sorted(o.name for o in bpy.data.objects if o.name.startswith("BlendyLight_"))
+        names = sorted(o.name for o in bpy.data.objects if o.name.startswith("BlenduhLight_"))
         check(f"{preset}: rerun replaces rig (no .001)", names == sorted(rig2["light_names"])
               and not any(".00" in n for n in names) and rig2["removed_previous"] == len(rig["lights"]), str(names))
         lights = [o for o in rig2["lights"] if o.type == "LIGHT"]
@@ -388,7 +388,7 @@ with warnings.catch_warnings(record=True) as caught:
     # softbox specifics
     rig = B.light_rig("softbox_product", subject=[ha, hb])
     L = {o.name: o for o in rig["lights"]}
-    key, fill, rim = L["BlendyLight_Key"], L["BlendyLight_Fill"], L["BlendyLight_Rim"]
+    key, fill, rim = L["BlenduhLight_Key"], L["BlenduhLight_Fill"], L["BlenduhLight_Rim"]
     check("softbox: native Kelvin key 4800 K / fill 7000 K", key.data.use_temperature and key.data.temperature == 4800
           and fill.data.use_temperature and fill.data.temperature == 7000)
     check("softbox: key spread 75 deg", abs(math.degrees(key.data.spread) - 75.0) < 1e-3)
@@ -398,19 +398,19 @@ with warnings.catch_warnings(record=True) as caught:
           rc is not None and set(o.name for o in rc.objects) == {"HeroA", "HeroB"}
           and all(it.light_linking.link_state == "INCLUDE" for it in rc.collection_objects)
           and key.light_linking.receiver_collection is None)
-    neg = L["BlendyLight_NegFill"]
+    neg = L["BlenduhLight_NegFill"]
     check("softbox: camera-invisible negative fill flag", neg.type == "MESH" and not neg.visible_camera
           and neg not in B.hero_objects())
     wt = bpy.context.scene.world.node_tree
     lp = [n for n in wt.nodes if n.bl_idname == "ShaderNodeLightPath"]
     check("softbox: split world (Is Camera Ray backdrop vs 0.2 dome)", lp and lp[0].outputs["Is Camera Ray"].is_linked
-          and abs(wt.nodes["Blendy_DomeLight"].inputs["Strength"].default_value - 0.2) < 1e-6
-          and lum(wt.nodes["Blendy_CameraBackdrop"].inputs["Color"].default_value) < 0.05)
+          and abs(wt.nodes["Blenduh_DomeLight"].inputs["Strength"].default_value - 0.2) < 1e-6
+          and lum(wt.nodes["Blenduh_CameraBackdrop"].inputs["Color"].default_value) < 0.05)
     rig3 = B.light_rig("softbox_product", subject=[ha, hb], key_fill_stops=3.0, key_azimuth=-40.0)
     k3 = {o.name: o for o in rig3["lights"]}
     check("softbox: key_fill_stops=3 -> 8:1, key_azimuth mirrors key side",
-          abs(k3["BlendyLight_Key"].data.energy / k3["BlendyLight_Fill"].data.energy - 8.0) < 1e-6
-          and k3["BlendyLight_Key"].location.x > rig3["center"][0])
+          abs(k3["BlenduhLight_Key"].data.energy / k3["BlenduhLight_Fill"].data.energy - 8.0) < 1e-6
+          and k3["BlenduhLight_Key"].location.x > rig3["center"][0])
     # subject-size scaling: 2x subject -> 2x distance, 4x watts
     small = B.light_rig("softbox_product", subject=hb)
     ks, cs = small["lights"][0], Vector(small["center"])
@@ -505,8 +505,8 @@ with warnings.catch_warnings(record=True) as caught:
     post = B.compositor_post(bloom=0.10, bloom_threshold=1.0, dispersion=0.003, vignette=0.35, contrast=0.3,
                              warm_highlights=True)  # idempotent rerun
     effs = list(sc.compositor_effects)
-    check("one BlendyPost effect, no .001 node group", len(effs) == 1 and effs[0].node_group.name == "BlendyPost"
-          and "BlendyPost.001" not in bpy.data.node_groups and sc.render.use_compositing)
+    check("one BlenduhPost effect, no .001 node group", len(effs) == 1 and effs[0].node_group.name == "BlenduhPost"
+          and "BlenduhPost.001" not in bpy.data.node_groups and sc.render.use_compositing)
     check("chain bloom -> dispersion -> contrast -> warm -> vignette",
           post["chain"] == ["bloom", "dispersion", "contrast", "warm_highlights", "vignette"])
     g = post["nodes"]["glare"]
@@ -643,10 +643,10 @@ with warnings.catch_warnings(record=True) as caught:
     B.light_rig("softbox_product", subject=hs)
     v = B.audit_lighting(subject=hs)
     check("softbox rig passes cleanly", v["ok"] and not v["warns"] and v["stats"]["lights"] == 4
-          and abs(v["stats"]["key_fill_ratio"] - 4.0) < 1.5 and v["stats"]["fill_light"] == "BlendyLight_Fill",
+          and abs(v["stats"]["key_fill_ratio"] - 4.0) < 1.5 and v["stats"]["fill_light"] == "BlenduhLight_Fill",
           f"ratio={v['stats']['key_fill_ratio']} warns={v['warns']}")
     B.light_rig("softbox_product", subject=hs, key_fill_stops=0.0)
-    kobj, fobj = bpy.data.objects["BlendyLight_Key"], bpy.data.objects["BlendyLight_Fill"]
+    kobj, fobj = bpy.data.objects["BlenduhLight_Key"], bpy.data.objects["BlenduhLight_Fill"]
     fobj.data.energy = kobj.data.energy  # mirror the key: a flat 1:1 key/fill
     fobj.location = Vector((2 * hs.location.x - kobj.location.x, kobj.location.y, kobj.location.z))
     v = B.audit_lighting(subject=hs)
@@ -685,7 +685,7 @@ with warnings.catch_warnings(record=True) as caught:
           sorted(o.name for o in bpy.data.objects) == before_objs and sc.world.name == before_world
           and sc.view_settings.exposure == before_exposure and bpy.context.scene == sc
           and len(bpy.data.scenes) == 1)
-    check("no BlendyCalib leftovers", not any(n.startswith("BlendyCalib") for coll in
+    check("no BlenduhCalib leftovers", not any(n.startswith("BlenduhCalib") for coll in
                                                 (bpy.data.objects, bpy.data.materials, bpy.data.collections,
                                                  bpy.data.meshes, bpy.data.lights, bpy.data.worlds)
                                                 for n in coll.keys()))
@@ -838,7 +838,7 @@ with warnings.catch_warnings(record=True) as caught:
     rt = B.create_material("V11_Silicone", "rubber_translucent")
     rb = M._principled_of(rt)
     bc = rb.inputs["Base Color"].default_value
-    rr = tuple(rt["blendy_roughness_range"])
+    rr = tuple(rt["blenduh_roughness_range"])
     check("rubber_translucent: smoky silicone (0.14, 0.15, 0.17), SSS 0.65 @ 8 mm, roughness 0.42",
           max(abs(a - b) for a, b in zip(bc[:3], (0.14, 0.15, 0.17))) < 1e-4
           and abs(rb.inputs["Subsurface Weight"].default_value - 0.65) < 1e-6
@@ -854,12 +854,12 @@ with warnings.catch_warnings(record=True) as caught:
           and abs(mb.inputs["Coat Weight"].default_value - 0.9) < 1e-6
           and abs(mb.inputs["Coat Roughness"].default_value - 0.02) < 1e-6
           and es_src.bl_idname == "ShaderNodeMath" and abs(es_src.inputs[1].default_value - 2.8) < 1e-6
-          and tuple(mg["blendy_roughness_range"]) == (0.025, 0.06),
+          and tuple(mg["blenduh_roughness_range"]) == (0.025, 0.06),
           f"base {tuple(round(c, 4) for c in mb.inputs['Base Color'].default_value[:3])}")
     an = B.create_material("V11_Anodized", "anodized_aluminum")
     bumps = [n for n in an.node_tree.nodes if n.bl_idname == "ShaderNodeBump"]
     check("anodized_aluminum: satin band 0.24-0.33, bump 0.012",
-          abs(0.5 * sum(an["blendy_roughness_range"]) - 0.28) < 1e-6
+          abs(0.5 * sum(an["blenduh_roughness_range"]) - 0.28) < 1e-6
           and bumps and all(abs(b.inputs["Strength"].default_value - 0.012) < 1e-6 for b in bumps))
 
     # ------------------------------------------------------------------
@@ -899,7 +899,7 @@ with warnings.catch_warnings(record=True) as caught:
         return m_
 
     def gradient_falloff(light_obj):
-        """The Blendy_GradFalloff MapRange if Geometry.Parametric -> ... -> Emission Strength."""
+        """The Blenduh_GradFalloff MapRange if Geometry.Parametric -> ... -> Emission Strength."""
         t_ = light_obj.data.node_tree
         em_ = next((n for n in t_.nodes if n.bl_idname == "ShaderNodeEmission"), None)
         if em_ is None or not em_.inputs["Strength"].is_linked:
@@ -945,14 +945,14 @@ with warnings.catch_warnings(record=True) as caught:
     B.backdrop("sweep", subject=plate)
     pcam = add_camera(target=(0, 0, 0.12), loc=(0, -1.6, 0.75), lens=50.0)
     rig = B.light_rig("softbox_product", subject=plate)
-    top = {o.name: o for o in rig["lights"]}["BlendyLight_Top"]
+    top = {o.name: o for o in rig["lights"]}["BlenduhLight_Top"]
     top_pt = Vector((0.0, 0.0, 0.14))
     d_cam = top_pt - pcam.location
     mirror = Vector((d_cam.x, d_cam.y, -d_cam.z)).normalized()
     ang = math.degrees(mirror.angle((top.location - top_pt).normalized()))
     lk = top.light_linking
     check("v2.0 softbox: overhead sheen card = AREA rectangle on the camera's mirror ray off the top plate",
-          top.data.type == "AREA" and top.data.shape == "RECTANGLE" and top.get("blendy_role") == "sheen_card"
+          top.data.type == "AREA" and top.data.shape == "RECTANGLE" and top.get("blenduh_role") == "sheen_card"
           and ang < 0.5 and not top.visible_camera, f"mirror-ray offset {ang:.2f} deg")
     check("v2.0 softbox: sheen card is a soft radial gradient (Parametric -> SMOOTHSTEP -> Strength)",
           gradient_falloff(top) is not None)
@@ -992,7 +992,7 @@ with warnings.catch_warnings(record=True) as caught:
     ao_in = [n for n in wt_.nodes if n.bl_idname == "ShaderNodeAmbientOcclusion"]
     wbumps = [n for n in wt_.nodes if n.bl_idname == "ShaderNodeBump"]
     check("v2.0 metallic wear/smudge: no SCREEN-white chips, no AO-inside grime, no wear bump",
-          wmat["blendy_imperfections"] == "textures" and not screens and not ao_in
+          wmat["blenduh_imperfections"] == "textures" and not screens and not ao_in
           and len(wbumps) == 1 and abs(wbumps[0].inputs["Strength"].default_value - 0.012) < 1e-6,
           f"{len(screens)} screens, {len(ao_in)} AO, {len(wbumps)} bumps")
     st_w = render_stats(os.path.join(OUT, "v2_anodized_worn_plate.png"), res=res_, samples=48)

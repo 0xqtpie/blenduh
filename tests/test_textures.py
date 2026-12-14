@@ -1,4 +1,4 @@
-"""Live Blender 5.3.1 verification for blendy.textures (Tool 2).
+"""Live Blender 5.3.1 verification for blenduh.textures (Tool 2).
 
 Run:
   /Applications/Blender.app/Contents/MacOS/blender --background --factory-startup \
@@ -26,7 +26,7 @@ TOOLS = os.path.join(os.path.dirname(HERE), "skills", "blender-production", "too
 sys.path.insert(0, TOOLS)
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blendy_textures_")
+OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blenduh_textures_")
 os.makedirs(OUT, exist_ok=True)
 
 import bpy  # noqa: E402
@@ -92,9 +92,9 @@ with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
     warnings.simplefilter("error", DeprecationWarning)
 
-    import blendy as B
-    from blendy import _compat as C
-    from blendy import textures as T
+    import blenduh as B
+    from blenduh import _compat as C
+    from blenduh import textures as T
 
     # ------------------------------------------------------------------ 1
     print("== 1. API surface & source hygiene")
@@ -104,7 +104,7 @@ with warnings.catch_warnings(record=True) as caught:
     check("PATTERN_NAMES lists all 11 patterns", T.PATTERN_NAMES == expected, str(T.PATTERN_NAMES))
     for verb in ("add_mapping_coords", "add_edge_wear_mask", "add_imperfections", "build_pbr_pattern",
                  "PATTERN_NAMES", "pattern_params"):
-        check(f"blendy re-exports {verb}", getattr(B, verb, None) is getattr(T, verb))
+        check(f"blenduh re-exports {verb}", getattr(B, verb, None) is getattr(T, verb))
     with open(T.__file__, encoding="utf-8") as fh:
         src = fh.read()
     check("source: no legacy fractal / MixRGB node ids", not any(x in src for x in LEGACY))
@@ -643,13 +643,13 @@ with warnings.catch_warnings(record=True) as caught:
     print("== 9. proof strip")
     token = B.generate_view_token()
     strip = B.compose_grid(tiles, cols=7, labels=labels, token=token,
-                           header=f"BLENDY TEXTURES 5.3.1 CYCLES METAL {len(tiles)} TILES")
+                           header=f"BLENDUH TEXTURES 5.3.1 CYCLES METAL {len(tiles)} TILES")
     strip_path = B.save_rgba_u8_png(strip, os.path.join(OUT, "textures_proof_strip.png"))
     check("proof strip written", os.path.isfile(strip_path) and os.path.getsize(strip_path) > 10000, strip_path)
 
     check("zero warnings of any kind", not caught, "; ".join(f"{w.category.__name__}: {w.message}" for w in caught[:3]))
 
 passed = sum(1 for _, ok, _ in RESULTS if ok)
-print(f"\nBLENDY TEXTURES LIVE: {passed}/{len(RESULTS)} checks PASS in {time.time() - T0:.1f}s "
+print(f"\nBLENDUH TEXTURES LIVE: {passed}/{len(RESULTS)} checks PASS in {time.time() - T0:.1f}s "
       f"(Blender {bpy.app.version_string})")
 print(f"proof strip: {os.path.join(OUT, 'textures_proof_strip.png')}")

@@ -1,4 +1,4 @@
-"""Live Blender 5.3.1 verification for blendy.environment.
+"""Live Blender 5.3.1 verification for blenduh.environment.
 
 Run:
   /Applications/Blender.app/Contents/MacOS/blender --background --factory-startup \
@@ -38,7 +38,7 @@ TOOLS = os.path.join(os.path.dirname(HERE), "skills", "blender-production", "too
 sys.path.insert(0, TOOLS)
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blendy_environment_")
+OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blenduh_environment_")
 os.makedirs(OUT, exist_ok=True)
 
 import bmesh  # noqa: E402
@@ -152,10 +152,10 @@ with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
     warnings.simplefilter("error", DeprecationWarning)
 
-    import blendy as B
-    from blendy import _compat as C
-    from blendy import environment as E
-    from blendy.camera import _is_volume_only
+    import blenduh as B
+    from blenduh import _compat as C
+    from blenduh import environment as E
+    from blenduh.camera import _is_volume_only
 
     # ------------------------------------------------------------------ 1
     print("== 1. API surface & source hygiene")
@@ -194,20 +194,20 @@ with warnings.catch_warnings(record=True) as caught:
           len(base) >= 7 and np.hypot(base[:, 0], base[:, 1]).max() < 0.5, f"{len(base)} base verts")
     check("pine: height ~ requested", 0.97 * H < co[:, 2].max() < 1.08 * H, f"top {co[:, 2].max():.3f}")
     slots = [s.material.name if s.material else None for s in pine.material_slots]
-    check("pine: bark + needle material slots", slots == ["BlendyPineBark", "BlendyPineNeedles"], str(slots))
+    check("pine: bark + needle material slots", slots == ["BlenduhPineBark", "BlenduhPineNeedles"], str(slots))
     nv, mi = needle_verts(pine)
     check("pine: both materials carry faces", (mi == 0).sum() > 300 and (mi == 1).sum() > 3000,
           f"bark {(mi == 0).sum()} needles {(mi == 1).sum()}")
-    bark_bsdf = C.get_bsdf(bpy.data.materials["BlendyPineBark"])
-    ndl_bsdf = C.get_bsdf(bpy.data.materials["BlendyPineNeedles"])
+    bark_bsdf = C.get_bsdf(bpy.data.materials["BlenduhPineBark"])
+    ndl_bsdf = C.get_bsdf(bpy.data.materials["BlenduhPineNeedles"])
     check("bark: rough, textured (roughness + bump driven)", bark_bsdf.inputs["Roughness"].is_linked
           and bark_bsdf.inputs["Normal"].is_linked)
     check("needles: matte, no plastic shine", ndl_bsdf.inputs["Specular IOR Level"].default_value <= 0.35
           and ndl_bsdf.inputs["Roughness"].is_linked and ndl_bsdf.inputs["Base Color"].is_linked)
     check("needles: deep conifer green", all(
         n.bl_idname != "ShaderNodeMix" or C.mix_socket(n, "A").default_value[1] > C.mix_socket(n, "A").default_value[0]
-        for n in bpy.data.materials["BlendyPineNeedles"].node_tree.nodes))
-    crown_r = pine["blendy_crown_radius"]
+        for n in bpy.data.materials["BlenduhPineNeedles"].node_tree.nodes))
+    crown_r = pine["blenduh_crown_radius"]
     rr = np.hypot(nv[:, 0], nv[:, 1])
     check("pine: crown width ~ crown_radius", 0.7 * crown_r < rr.max() < 1.7 * crown_r,
           f"max r {rr.max():.2f} vs crown {crown_r:.2f}")
@@ -234,7 +234,7 @@ with warnings.catch_warnings(record=True) as caught:
     check("pine: rerun is deterministic", (len(co2), float(co2.sum())) == sig)
     check("pine: rerun leaves no .001 datablocks", not dupes(), str(dupes()[:4]))
     check("pine: materials shared, not duplicated",
-          sum(m.name.startswith("BlendyPine") for m in bpy.data.materials) == 2)
+          sum(m.name.startswith("BlenduhPine") for m in bpy.data.materials) == 2)
     other = E.pine_tree("PineB", height=H, seed=43)
     check("pine: a different seed gives a different tree", len(other.data.vertices) != sig[0]
           or abs(float(verts(other).sum()) - sig[1]) > 1.0)
@@ -348,7 +348,7 @@ with warnings.catch_warnings(record=True) as caught:
     trees = E.tree_line("Wood", count=8, arc_radius=24.0, arc_span_deg=110.0, height_range=(6.0, 11.5),
                         depth_jitter=4.0, seed=42, detail="low")
     check("tree_line: count trees", len(trees) == 8 and all(o.name == f"Wood_{i:02d}" for i, o in enumerate(trees)))
-    hs = [o["blendy_height"] for o in trees]
+    hs = [o["blenduh_height"] for o in trees]
     check("tree_line: varied heights within range", len(set(round(h, 3) for h in hs)) == 8
           and min(hs) >= 6.0 and max(hs) <= 11.5 and max(hs) - min(hs) > 2.0, str([round(h, 1) for h in hs]))
     tops = [B.evaluated_world_bounds(o)[1].z for o in trees]
@@ -362,7 +362,7 @@ with warnings.catch_warnings(record=True) as caught:
     check("tree_line: multi-depth (staggered rows)", np.std(radial) > 0.7, f"std {np.std(radial):.2f}")
     rots = [o.rotation_euler.z for o in trees]
     check("tree_line: varied rotations", np.std(rots) > 0.5)
-    check("tree_line: varied crowns", np.std([o["blendy_crown_radius"] / o["blendy_height"] for o in trees]) > 0.005)
+    check("tree_line: varied crowns", np.std([o["blenduh_crown_radius"] / o["blenduh_height"] for o in trees]) > 0.005)
     trees = E.tree_line("Wood", count=8, seed=42, detail="low")
     check("tree_line: rerun leaves no .001", not dupes() and len([o for o in bpy.data.objects if o.name.startswith("Wood_")]) == 8)
     trees = E.tree_line("Wood", count=5, arc_radius=14.0, seed=42, detail="low", ground=ter)  # inside the 40 m patch
@@ -504,7 +504,7 @@ with warnings.catch_warnings(record=True) as caught:
     print("== 7. mist_volume")
     mist = E.mist_volume("Mist", size=(24.0, 24.0, 2.2), center=(1.0, 2.0, 0.5),
                          exclude_box=((-2.0, 2.0), (-1.5, 1.5), (0.0, 3.0)))
-    check("mist: tagged blendy_volume", mist.get("blendy_volume") is True)
+    check("mist: tagged blenduh_volume", mist.get("blenduh_volume") is True)
     check("mist: wire display, unselectable", mist.display_type == "WIRE" and mist.hide_select)
     check("mist: clay / hero-mask renders skip it", _is_volume_only(mist))
     lo, hi = B.evaluated_world_bounds(mist)
@@ -678,7 +678,7 @@ with warnings.catch_warnings(record=True) as caught:
     check("dusk: one wood of 16 grounded pines", len(wood) == 16 and all(o.location.z > -0.1 for o in wood))
     token = B.generate_view_token()
     sheet = B.compose_grid([B.load_image_rgba_u8(final)], cols=1, labels=["DUSK: TREE LINE + TERRAIN + SCATTER + MIST"],
-                           token=token, header="BLENDY ENVIRONMENT 5.3.1 CYCLES METAL")
+                           token=token, header="BLENDUH ENVIRONMENT 5.3.1 CYCLES METAL")
     sheet_path = B.save_rgba_u8_png(sheet, os.path.join(OUT, "environment_proof_sheet.png"))
     sil = B.compose_grid(sil_tiles, cols=2, labels=["PINE_TREE", "STACKED CONES (REF)"], token=token,
                          header="SILHOUETTE: ORGANIC PINE VS CONES")
@@ -689,7 +689,7 @@ with warnings.catch_warnings(record=True) as caught:
           "; ".join(f"{w.category.__name__}: {w.message}" for w in caught[:3]))
 
 passed = sum(1 for _, ok, _ in RESULTS if ok)
-print(f"\nBLENDY ENVIRONMENT LIVE: {passed}/{len(RESULTS)} checks PASS in {time.time() - T0:.1f}s "
+print(f"\nBLENDUH ENVIRONMENT LIVE: {passed}/{len(RESULTS)} checks PASS in {time.time() - T0:.1f}s "
       f"(Blender {bpy.app.version_string})")
 print(f"dusk render: {os.path.join(OUT, 'environment_dusk_cycles.png')}")
 print(f"proof sheet: {os.path.join(OUT, 'environment_proof_sheet.png')}")

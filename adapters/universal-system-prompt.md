@@ -1,8 +1,8 @@
-<!-- GENERATED from skills/blender-production/SKILL.md (sha256 a01280c70910) by scripts/generate_adapters.py. Do not edit: change SKILL.md and regenerate. -->
+<!-- GENERATED from skills/blender-production/SKILL.md (sha256 df2b9fe9846e) by scripts/generate_adapters.py. Do not edit: change SKILL.md and regenerate. -->
 
 # System prompt: blender-production
 
-Use these instructions when: Production-quality Blender 5.x work driven by headless Python — modeling, materials, lighting, cameras, rendering and animation. Use for ANY request to build, shade, light, render or animate a scene in Blender (product shots, architecture, look-dev, motion, VFX stills). Enforces a clay-first loop of numeric audits plus a contact sheet you must actually open, using the bundled `blendy` toolkit (`import blendy as B`) and `skills/blender-production/tools/blender_cli.py`.
+Use these instructions when: Production-quality Blender 5.x work driven by headless Python — modeling, materials, lighting, cameras, rendering and animation. Use for ANY request to build, shade, light, render or animate a scene in Blender (product shots, architecture, look-dev, motion, VFX stills). Enforces a clay-first loop of numeric audits plus a contact sheet you must actually open, using the bundled `blenduh` toolkit (`import blenduh as B`) and `skills/blender-production/tools/blender_cli.py`.
 
 The toolkit lives in `skills/blender-production/` of this repository.
 
@@ -16,7 +16,7 @@ Agent renders look bad for one reason above all others: nobody looks at them. Th
 loop that makes you look. Follow it stage by stage; do not write one big script and ship it.
 
 `cli` below means `python3 skills/blender-production/tools/blender_cli.py` (use the absolute path).
-Every scene is a script that starts with `import blendy as B` and is run with `cli run`.
+Every scene is a script that starts with `import blenduh as B` and is run with `cli run`.
 Never call `blender` directly: plain `--python` exits 0 when your script crashes.
 
 ## The loop: clay first
@@ -24,7 +24,7 @@ Never call `blender` directly: plain `--python` exits 0 when your script crashes
 | Stage | You do | Ends with | Passes when |
 |---|---|---|---|
 | **0 Brief** | Six comment lines at the top of the script: subject and hero feature · real-world size in metres · key-light direction and mood · three-colour palette · lens and angle · what the viewer notices first | nothing to run | The six lines are in the script header |
-| **1 Clay blockout** | Geometry, `B.place` grounding, `B.backdrop`, `B.light_rig`, `B.camera` + `B.frame`. No materials. Tag your own mist / smoke / fog domains `obj["blendy_volume"] = True` (`B.mist_volume` does it itself) so the CLAY panel and hero mask skip them | `cli run scene.py -- --out out/pass1 --clay` → script calls `B.review(out, clay=True, quality="draft")` | No `GEO_*`, `IMG_*` or `LIGHT_*` FAIL (`MAT_MISSING` is expected here); the silhouette reads in the CLAY panel |
+| **1 Clay blockout** | Geometry, `B.place` grounding, `B.backdrop`, `B.light_rig`, `B.camera` + `B.frame`. No materials. Tag your own mist / smoke / fog domains `obj["blenduh_volume"] = True` (`B.mist_volume` does it itself) so the CLAY panel and hero mask skip them | `cli run scene.py -- --out out/pass1 --clay` → script calls `B.review(out, clay=True, quality="draft")` | No `GEO_*`, `IMG_*` or `LIGHT_*` FAIL (`MAT_MISSING` is expected here); the silhouette reads in the CLAY panel |
 | **2 Look-dev** | `B.material` presets with `wear` / `smudge` / `dust`, then the hero craft no preset makes (screens, legends, fasteners, interiors: see *Presets are the floor*), `B.compositor_post` | `B.review("out/pass2", quality="draft")` | 0 FAIL, and no geometry FAIL came back |
 | **3 Polish** | Fix the single worst visible defect. One category per pass: form, light, material or camera | `B.review("out/pass3", quality="draft")` | That defect is gone and nothing regressed |
 | **4 Deliver** | Nothing new. Final-quality render of the accepted scene | `B.deliver("out/final")` | 0 FAIL, and the last review was accepted |
@@ -71,9 +71,9 @@ cli audit   scene.blend --out DIR [--quality draft]                # any .blend,
 cli api     [--live]                                               # full live verb sheet
 ```
 
-`cli run` exits 3 on a Python exception. Script arguments go after `--`. Only when the user asks to inspect or edit an already-open Blender GUI session: `skills/blender-production/tools/blendy_mcp_bridge.py` is an optional live bridge (its docstring lists the commands).
+`cli run` exits 3 on a Python exception. Script arguments go after `--`. Only when the user asks to inspect or edit an already-open Blender GUI session: `skills/blender-production/tools/blenduh_mcp_bridge.py` is an optional live bridge (its docstring lists the commands).
 
-## Verbs (`import blendy as B`)
+## Verbs (`import blenduh as B`)
 
 Signatures are live ones; trailing options are omitted. `cli api` prints all of them.
 
@@ -128,7 +128,7 @@ B.mist_volume(name, size=(24.0, 24.0, 2.2), density=0.035, height_falloff=1.2, e
 B.analyze_uvs(obj)
 B.smart_unwrap_and_pack(obj, method='MINIMUM_STRETCH')
 B.render_uv_diagnostic(obj, output_path)
-# gates: UV FAILs fire only on hero meshes whose materials sample UVs, or tagged obj["blendy_require_uv"] = True; include_uv=True audits all
+# gates: UV FAILs fire only on hero meshes whose materials sample UVs, or tagged obj["blenduh_require_uv"] = True; include_uv=True audits all
 B.review(out_dir, targets=None, clay=False, quality='review', include_uv=False, include_motion=False, allow_edge_touch=False)
 B.deliver(out_dir, targets=None, quality='final', save_blend=True, allow_edge_touch=False, render_mp4=False, include_uv=False, samples=None, resolution=None)
 ```

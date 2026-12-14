@@ -1,4 +1,4 @@
-"""Live proof for skills/blender-production/tools/blendy_mcp_bridge.py (Blender 5.3.1).
+"""Live proof for skills/blender-production/tools/blenduh_mcp_bridge.py (Blender 5.3.1).
 
 ONE command runs everything from plain Python 3:
 
@@ -33,7 +33,7 @@ import warnings
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 TOOLS = os.path.join(ROOT, "skills", "blender-production", "tools")
-BRIDGE = os.path.join(TOOLS, "blendy_mcp_bridge.py")
+BRIDGE = os.path.join(TOOLS, "blenduh_mcp_bridge.py")
 if TOOLS not in sys.path:
     sys.path.insert(0, TOOLS)
 
@@ -44,7 +44,7 @@ except ImportError:
     IN_BLENDER = False
 
 warnings.simplefilter("error")
-import blendy_mcp_bridge as br  # noqa: E402
+import blenduh_mcp_bridge as br  # noqa: E402
 
 RESULTS = []
 
@@ -275,9 +275,9 @@ def blender_side(port):
     scene.render.filepath = "//untouched_"
 
     br.register()
-    ok = all(hasattr(bpy.types, n) for n in ("BLENDY_OT_bridge_start", "BLENDY_OT_bridge_stop", "VIEW3D_PT_blendy_bridge"))
+    ok = all(hasattr(bpy.types, n) for n in ("BLENDUH_OT_bridge_start", "BLENDUH_OT_bridge_stop", "VIEW3D_PT_blenduh_bridge"))
     br.unregister()
-    gone = not any(hasattr(bpy.types, n) for n in ("BLENDY_OT_bridge_start", "VIEW3D_PT_blendy_bridge"))
+    gone = not any(hasattr(bpy.types, n) for n in ("BLENDUH_OT_bridge_start", "VIEW3D_PT_blenduh_bridge"))
     print(f"ADDON register={ok} unregister={gone}", flush=True)
     if not (ok and gone):
         raise SystemExit(4)

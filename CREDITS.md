@@ -1,6 +1,6 @@
 # Credits & Attributions
 
-`blendy` is an original Blender 5.x agent skill and Python toolkit. It draws inspiration, verified physical constants, and graphics craft techniques from the following sources:
+`blenduh` is an original Blender 5.x agent skill and Python toolkit. It draws inspiration, verified physical constants, and graphics craft techniques from the following sources:
 
 ## Inspiration & Agent Skill Patterns
 - **Ryan Vogel (`@ryanvogel`)** — Inspiration for the end-to-end production Blender skill pipeline (multi-agent domain research, 6 custom Blender tools, real Blender testing catching UV stretch, and 5 comparative A/B challenges): https://x.com/ryanvogel/status/2132186708678766957

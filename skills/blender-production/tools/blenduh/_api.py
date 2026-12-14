@@ -1,10 +1,10 @@
-"""blendy._api — one-line-per-verb cheat sheet, built from source (stdlib only).
+"""blenduh._api — one-line-per-verb cheat sheet, built from source (stdlib only).
 
 The sheet is generated from each tool module's ``__all__`` and the function definitions'
 real signatures and first docstring lines, so ``SKILL.md``, ``B.api_sheet()`` and
 ``blender_cli.py api`` can never drift from the code. It parses source with ``ast`` and
 never imports ``bpy``/``numpy``: ``blender_cli.py`` loads this file directly with plain
-``python3`` (no Blender needed), and ``blendy.api_sheet()`` calls the same builder.
+``python3`` (no Blender needed), and ``blenduh.api_sheet()`` calls the same builder.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ MODULE_ORDER = (
     ("environment", "environment: trees, terrain, scatter, mist (Tool 8)"),
 )
 
-# Flat convenience aliases exported by ``blendy/__init__.py`` (alias -> target verb).
+# Flat convenience aliases exported by ``blenduh/__init__.py`` (alias -> target verb).
 ALIASES = {"hero": "hero_objects"}
 
 _PKG_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -84,7 +84,7 @@ def _const_summary(node: ast.Assign | ast.AnnAssign) -> str:
 
 
 def _package_functions(pkg_dir: str) -> list[dict]:
-    """Public functions defined in ``blendy/__init__.py`` itself (e.g. ``api_sheet``)."""
+    """Public functions defined in ``blenduh/__init__.py`` itself (e.g. ``api_sheet``)."""
     path = os.path.join(pkg_dir, "__init__.py")
     if not os.path.exists(path):
         return []
@@ -155,7 +155,7 @@ def api_sheet(pkg_dir: str | None = None, width: int = 150) -> str:
     Signatures are always complete (long defaults abbreviated with an ellipsis); the doc
     line is trimmed to fit ``width`` and dropped when the signature alone fills the line.
     """
-    lines = ["blendy API  (import blendy as B)  -- generated from live signatures + docstrings"]
+    lines = ["blenduh API  (import blenduh as B)  -- generated from live signatures + docstrings"]
     for title, entries in collect_verbs(pkg_dir):
         lines.append(f"\n## {title}")
         consts = [e for e in entries if e["kind"] == "constant"]

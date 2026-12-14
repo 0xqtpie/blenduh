@@ -1,4 +1,4 @@
-"""blendy.environment — organic environment & atmosphere for Blender 5.x (verified on 5.3.1).
+"""blenduh.environment — organic environment & atmosphere for Blender 5.x (verified on 5.3.1).
 
 Set dressing that keeps architectural / product shots from sitting on a stark flat horizon:
 
@@ -14,7 +14,7 @@ Set dressing that keeps architectural / product shots from sitting on a stark fl
                      helper collection.
 * ``mist_volume``    a BOUNDED mist / smoke domain (never a World volume): exponential height
                      falloff, 3D noise wisps, soft box edges, optional clear ``exclude_box`` and a
-                     heat-lit emission mode. Tagged ``obj["blendy_volume"] = True``.
+                     heat-lit emission mode. Tagged ``obj["blenduh_volume"] = True``.
 
 Conventions: metres, Z-up, deterministic for a given ``seed``; every builder is idempotent by
 name (reruns replace their own datablocks and never leave ``.001`` copies). Geometry is built
@@ -248,17 +248,17 @@ _MAT_VERSION = 1
 
 def _fresh_material(name: str, kind: str):
     mat = bpy.data.materials.get(name)
-    if mat is not None and mat.get("blendy_env_material") == f"{kind}:{_MAT_VERSION}":
+    if mat is not None and mat.get("blenduh_env_material") == f"{kind}:{_MAT_VERSION}":
         return mat, False
     if mat is not None:
         C.remove_if_exists(name, "MATERIAL")
     mat = bpy.data.materials.new(name)
-    mat["blendy_env_material"] = f"{kind}:{_MAT_VERSION}"
+    mat["blenduh_env_material"] = f"{kind}:{_MAT_VERSION}"
     return mat, True
 
 
 def _bark_material():
-    mat, fresh = _fresh_material("BlendyPineBark", "bark")
+    mat, fresh = _fresh_material("BlenduhPineBark", "bark")
     if not fresh:
         return mat
     tree = C.ensure_material_nodes(mat)
@@ -297,7 +297,7 @@ def _bark_material():
 
 
 def _needle_material():
-    mat, fresh = _fresh_material("BlendyPineNeedles", "needles")
+    mat, fresh = _fresh_material("BlenduhPineNeedles", "needles")
     if not fresh:
         return mat
     tree = C.ensure_material_nodes(mat)
@@ -327,7 +327,7 @@ def _needle_material():
 
 
 def _ground_material():
-    mat, fresh = _fresh_material("BlendyTerrainGround", "ground")
+    mat, fresh = _fresh_material("BlenduhTerrainGround", "ground")
     if not fresh:
         return mat
     tree = C.ensure_material_nodes(mat)
@@ -598,7 +598,7 @@ def pine_tree(name: str, height: float = 7.0, crown_radius: float | None = None,
     z = 0), irregular whorled branches from ~25 % height that droop with gravity (upper ones lift),
     an asymmetric crown (one side fuller, occasional broken branches leave sky gaps) and ragged
     multi-scale needle tufts: displaced flattened bough blobs plus crossed needle-sprig fringes.
-    Material slot 0 = ``BlendyPineBark`` (rough dark bark), slot 1 = ``BlendyPineNeedles``
+    Material slot 0 = ``BlenduhPineBark`` (rough dark bark), slot 1 = ``BlenduhPineNeedles``
     (deep matte conifer, per-tree tint via Object Info Random). ``crown_radius`` defaults to
     ``0.28 * height``. ``detail`` in ``low`` / ``medium`` / ``high``. Idempotent by ``name``.
     """
@@ -617,12 +617,12 @@ def pine_tree(name: str, height: float = 7.0, crown_radius: float | None = None,
     me.materials.append(_bark_material())
     me.materials.append(_needle_material())
     obj = _new_object(name, me, collection)
-    obj["blendy_role"] = "backdrop"  # set dressing: never a hero / framing target
-    obj["blendy_env"] = "pine_tree"
-    obj["blendy_seed"] = int(seed)
-    obj["blendy_height"] = float(height)
-    obj["blendy_crown_radius"] = cr
-    obj["blendy_whorls"] = info["whorls"]
+    obj["blenduh_role"] = "backdrop"  # set dressing: never a hero / framing target
+    obj["blenduh_env"] = "pine_tree"
+    obj["blenduh_seed"] = int(seed)
+    obj["blenduh_height"] = float(height)
+    obj["blenduh_crown_radius"] = cr
+    obj["blenduh_whorls"] = info["whorls"]
     return obj
 
 
@@ -694,7 +694,7 @@ def tree_line(name: str, count: int = 8, arc_radius: float = 24.0, arc_span_deg:
                 z = gz - 0.05
         tree.location = (x, y, z)
         tree.rotation_euler = (0.0, 0.0, rng.uniform(0.0, _TAU))
-        tree["blendy_tree_line"] = name
+        tree["blenduh_tree_line"] = name
         trees.append(tree)
     return trees
 
@@ -711,7 +711,7 @@ def terrain_patch(name: str, size=(40.0, 40.0), relief: float = 0.8, flat_radius
     Heights stay in ``[0, relief]``: a blend of multi-octave noise and a slow rise with distance,
     so the far edge rolls upward like a bowl of low hills around a level set / terrace. Quad grid
     of ``(subdivisions + 1)^2`` vertices centred on the origin, upward (outward) normals, smooth
-    shading, planar ``UVMap`` in ``[0, 1]``, ``BlendyTerrainGround`` material. Idempotent by name.
+    shading, planar ``UVMap`` in ``[0, 1]``, ``BlenduhTerrainGround`` material. Idempotent by name.
     """
     sx, sy = float(size[0]), float(size[1])
     n = int(subdivisions)
@@ -747,9 +747,9 @@ def terrain_patch(name: str, size=(40.0, 40.0), relief: float = 0.8, flat_radius
     uv.data.foreach_set("uv", uvs.astype(np.float32).ravel())
     me.materials.append(_ground_material())
     obj = _new_object(name, me, collection)
-    obj["blendy_role"] = "backdrop"
-    obj["blendy_env"] = "terrain_patch"
-    obj["blendy_flat_radius"] = fr
+    obj["blenduh_role"] = "backdrop"
+    obj["blenduh_env"] = "terrain_patch"
+    obj["blenduh_flat_radius"] = fr
     return obj
 
 
@@ -779,7 +779,7 @@ def _asset_collection(name, assets, parent):
         if not objs:
             raise ValueError("scatter: assets is empty")
         coll = C.ensure_collection(f"{name}_Assets", parent)
-        coll["blendy_scatter_assets"] = True
+        coll["blenduh_scatter_assets"] = True
         keep = set(objs)
         for o in list(coll.objects):
             if o not in keep and len(o.users_collection) > 1:
@@ -789,7 +789,7 @@ def _asset_collection(name, assets, parent):
                 coll.objects.link(o)
             # Hide the originals: drop links to visible collections, keep other scatter sources.
             for other in list(o.users_collection):
-                if other != coll and not other.get("blendy_scatter_assets"):
+                if other != coll and not C.get_tag(other, "scatter_assets"):
                     other.objects.unlink(o)
     if not any(o.type in {"MESH", "CURVE", "CURVES", "POINTCLOUD", "VOLUME"} or o.instance_collection
                for o in coll.all_objects):
@@ -958,7 +958,7 @@ def scatter(name: str, surface, assets, density: float = 2.0, min_distance: floa
     coll = _asset_collection(name, assets, collection)
     ng = _scatter_tree(f"{name}_ScatterGN", len(avoid_objs))
     obj = _new_object(name, bpy.data.meshes.new(name), collection)
-    mod = obj.modifiers.new("BlendyScatter", "NODES")
+    mod = obj.modifiers.new("BlenduhScatter", "NODES")
     mod.node_group = ng
     C.set_gn_input(mod, "Surface", surface)
     C.set_gn_input(mod, "Instances", coll)
@@ -973,9 +973,9 @@ def scatter(name: str, surface, assets, density: float = 2.0, min_distance: floa
     C.set_gn_input(mod, "Align To Normal", float(align_to_normal))
     C.set_gn_input(mod, "Seed", int(seed))
     C.set_gn_input(mod, "Realize", bool(realize))
-    obj["blendy_role"] = "backdrop"
-    obj["blendy_env"] = "scatter"
-    obj["blendy_scatter_assets"] = coll.name
+    obj["blenduh_role"] = "backdrop"
+    obj["blenduh_env"] = "scatter"
+    obj["blenduh_scatter_assets"] = coll.name
     return obj
 
 
@@ -1006,7 +1006,7 @@ def mist_volume(name: str, size=(24.0, 24.0, 2.2), center=(0.0, 0.0, 0.0), densi
     (soft 0.25 m transition outside it) for building interiors. ``emission_strength > 0`` adds a
     heat-lit smoke glow in ``emission_color`` that is strongest at the base and fades faster
     than the density. Henyey-Greenstein ``anisotropy`` (0.6-0.85 for backlit mist). Tags
-    ``obj["blendy_volume"] = True`` (clay / hero-mask renders skip it), ``display_type='WIRE'``,
+    ``obj["blenduh_volume"] = True`` (clay / hero-mask renders skip it), ``display_type='WIRE'``,
     ``hide_select``. Idempotent by name.
     """
     sx, sy, sz = (float(v) for v in size)
@@ -1074,9 +1074,9 @@ def mist_volume(name: str, size=(24.0, 24.0, 2.2), center=(0.0, 0.0, 0.0), densi
     me.materials.append(mat)
     obj = _new_object(name, me, collection)
     obj.location = (cx, cy, cz)
-    obj["blendy_volume"] = True
-    obj["blendy_role"] = "volume"
-    obj["blendy_env"] = "mist_volume"
+    obj["blenduh_volume"] = True
+    obj["blenduh_role"] = "volume"
+    obj["blenduh_env"] = "mist_volume"
     obj.display_type = "WIRE"
     obj.hide_select = True
     return obj

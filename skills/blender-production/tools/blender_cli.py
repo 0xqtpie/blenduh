@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""blender_cli.py — stdlib-only driver for headless Blender 5.x + the ``blendy`` toolkit.
+"""blender_cli.py — stdlib-only driver for headless Blender 5.x + the ``blenduh`` toolkit.
 
 Runs with any plain ``python3`` (no bpy / numpy needed). Blender is found via ``$BLENDER_BIN``,
 ``/Applications/Blender.app/Contents/MacOS/blender`` or ``blender`` on ``PATH``.
@@ -13,7 +13,7 @@ Runs with any plain ``python3`` (no bpy / numpy needed). Blender is found via ``
   api     [--live]                           one-line-per-verb cheat sheet
 
 Every Blender call uses ``--background --factory-startup --python-exit-code 3`` with
-``tools/`` on ``sys.path``. Startup / render-progress spam is filtered; ``BLENDY`` verdict
+``tools/`` on ``sys.path``. Startup / render-progress spam is filtered; ``BLENDUH`` verdict
 blocks, script prints, warnings and full Python tracebacks always pass through, and the
 exact Blender exit code is returned (``deliver`` exits 2 when the verdict is not ok).
 """
@@ -32,7 +32,7 @@ import sys
 import tempfile
 
 TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
-PKG_DIR = os.path.join(TOOLS_DIR, "blendy")
+PKG_DIR = os.path.join(TOOLS_DIR, "blenduh")
 MAC_BLENDER = "/Applications/Blender.app/Contents/MacOS/blender"
 PYTHON_EXIT_CODE = 3
 EXIT_VERDICT_FAIL = 2
@@ -76,11 +76,11 @@ _NOISE = [re.compile(p) for p in (
     r"^AL lib: ",
     r"^Warning: Falling back to the standard locale",
 )]
-_KEEP = re.compile(r"BLENDY|Traceback|Exception|\b(?:[A-Za-z]*Error|error|ERROR|[Ww]arning|WARNING)s?\b")
+_KEEP = re.compile(r"BLENDUH|Traceback|Exception|\b(?:[A-Za-z]*Error|error|ERROR|[Ww]arning|WARNING)s?\b")
 
 
 def _keep_line(line: str) -> bool:
-    """Drop known Blender noise unless the line mentions BLENDY / an error / a warning."""
+    """Drop known Blender noise unless the line mentions BLENDUH / an error / a warning."""
     if _KEEP.search(line):
         return True
     return not any(p.match(line) for p in _NOISE)
@@ -103,7 +103,7 @@ def run_blender(py_args, blend=None, script_args=(), verbose=False, capture=Fals
     cmd += ["--", *script_args]
     env = dict(os.environ)
     env["PYTHONPATH"] = TOOLS_DIR + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-    env["BLENDY_TOOLS"] = TOOLS_DIR
+    env["BLENDUH_TOOLS"] = TOOLS_DIR
     env.setdefault("PYTHONUNBUFFERED", "1")
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             bufsize=1, env=env, errors="replace")
@@ -125,7 +125,7 @@ def run_blender(py_args, blend=None, script_args=(), verbose=False, capture=Fals
 
 def _run_inline(source: str, blend=None, payload=None, capture=False, verbose=False):
     """Write ``source`` to a temp script and run it; ``payload`` arrives as JSON in argv."""
-    fd, path = tempfile.mkstemp(prefix="blendy_cli_", suffix=".py")
+    fd, path = tempfile.mkstemp(prefix="blenduh_cli_", suffix=".py")
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(source)
     try:
@@ -227,13 +227,13 @@ except Exception:
     out["numpy"] = None
 import sys
 out["python"] = sys.version.split()[0]
-print("BLENDY_PROBE_JSON " + json.dumps(out))
+print("BLENDUH_PROBE_JSON " + json.dumps(out))
 '''
 
 
 def _cache_path() -> str:
     base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    path = os.path.join(base, "blendy")
+    path = os.path.join(base, "blenduh")
     try:
         os.makedirs(path, exist_ok=True)
         probe = os.path.join(path, ".write_test")
@@ -241,7 +241,7 @@ def _cache_path() -> str:
             fh.write("")
         os.unlink(probe)
     except OSError:
-        path = os.path.join(tempfile.gettempdir(), "blendy")
+        path = os.path.join(tempfile.gettempdir(), "blenduh")
         os.makedirs(path, exist_ok=True)
     return os.path.join(path, "probe.json")
 
@@ -262,7 +262,7 @@ def cmd_probe(args) -> int:
     cached = data is not None
     if data is None:
         code, text = _run_inline(_PROBE_SRC, capture=True)
-        line = next((l for l in text.splitlines() if l.startswith("BLENDY_PROBE_JSON ")), None)
+        line = next((l for l in text.splitlines() if l.startswith("BLENDUH_PROBE_JSON ")), None)
         if code != 0 or line is None:
             print(text)
             print(f"blender_cli probe: failed (exit {code})", file=sys.stderr)
@@ -283,7 +283,7 @@ def cmd_probe(args) -> int:
     gpus = ", ".join(d["name"] for d in cyc.get("devices", []) if d["type"] != "CPU") or "-"
     eff = data.get("compositor_effects", {})
     slot = data.get("slotted_actions", {})
-    print(f"BLENDY PROBE  Blender {data.get('version_string')}  python {data.get('python')}  "
+    print(f"BLENDUH PROBE  Blender {data.get('version_string')}  python {data.get('python')}  "
           f"numpy {data.get('numpy')}  ({'cached' if cached else 'fresh'}: {cache})")
     print(f"  engines          {' '.join(data.get('engines', []))}")
     print(f"  cycles gpu       {gpu}: {gpus}")
@@ -315,7 +315,7 @@ def cmd_run(args) -> int:
         # Runs only if the script succeeded (--python-exit-code exits first on an exception).
         py += ["--python-expr",
                f"import bpy; bpy.ops.wm.save_as_mainfile(filepath={out!r}, check_existing=False); "
-               f"print('BLENDY saved ' + {out!r})"]
+               f"print('BLENDUH saved ' + {out!r})"]
     code, _ = run_blender(py, blend=args.open, script_args=args.script_args, verbose=args.verbose)
     return code
 
@@ -325,13 +325,13 @@ def cmd_run(args) -> int:
 # ---------------------------------------------------------------------------
 
 _REVIEW_SRC = _PAYLOAD + r'''
-import blendy as B
+import blenduh as B
 B.review(ARGS["out"], clay=ARGS["clay"], quality=ARGS["quality"],
          include_uv=ARGS["include_uv"], include_motion=ARGS["include_motion"])
 '''
 
 _DELIVER_SRC = _PAYLOAD + r'''
-import blendy as B
+import blenduh as B
 B.deliver(ARGS["out"], quality=ARGS["quality"], save_blend=ARGS["save_blend"],
           render_mp4=ARGS["mp4"], samples=ARGS.get("samples"))
 '''
@@ -339,7 +339,7 @@ B.deliver(ARGS["out"], quality=ARGS["quality"], save_blend=ARGS["save_blend"],
 _AUDIT_SRC = _PAYLOAD + r'''
 import json, os, traceback
 import bpy
-import blendy as B
+import blenduh as B
 
 out = os.path.abspath(ARGS["out"])
 os.makedirs(out, exist_ok=True)
@@ -369,7 +369,7 @@ for o in meshes:
     uv_stats[o.name] = v.get("stats", {})
 sections["uv"] = B.make_verdict(uv_fails, uv_warns, uv_stats)
 merged = B.merge_verdicts(sections)
-print(f"BLENDY AUDIT scene={bpy.data.filepath or '<unsaved>'}  heroes={len(heroes)} "
+print(f"BLENDUH AUDIT scene={bpy.data.filepath or '<unsaved>'}  heroes={len(heroes)} "
       f"({', '.join(o.name for o in heroes[:6])}{' ...' if len(heroes) > 6 else ''})  "
       f"hero_collection={'HERO' in bpy.data.collections}")
 for name, v in sections.items():
@@ -395,7 +395,7 @@ def _plain(v):
 
 with open(os.path.join(out, "audit.json"), "w") as fh:
     json.dump(_plain(audit), fh, indent=2)
-print(f"BLENDY AUDIT report: {os.path.join(out, 'audit.json')}  errors={len(errors)}")
+print(f"BLENDUH AUDIT report: {os.path.join(out, 'audit.json')}  errors={len(errors)}")
 for e in errors:
     print(f"  AUDIT_ERROR {e['section']}: {e['error']}")
 '''
@@ -508,7 +508,7 @@ def cmd_accept(args) -> int:
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(report, fh, indent=2)
     os.replace(tmp, path)
-    print(f"BLENDY ACCEPT {out_dir}   token OK   {len(defects)} defects recorded -> {path}")
+    print(f"BLENDUH ACCEPT {out_dir}   token OK   {len(defects)} defects recorded -> {path}")
     for i, d in enumerate(defects, 1):
         print(f"  {i}. {d}")
     return 0
@@ -520,7 +520,7 @@ def cmd_accept(args) -> int:
 
 
 def _load_api_module():
-    spec = importlib.util.spec_from_file_location("_blendy_api_sheet", os.path.join(PKG_DIR, "_api.py"))
+    spec = importlib.util.spec_from_file_location("_blenduh_api_sheet", os.path.join(PKG_DIR, "_api.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -528,7 +528,7 @@ def _load_api_module():
 
 def cmd_api(args) -> int:
     if args.live:
-        code, _ = run_blender(["--python-expr", "import blendy; print(blendy.api_sheet())"])
+        code, _ = run_blender(["--python-expr", "import blenduh; print(blenduh.api_sheet())"])
         return code
     print(_load_api_module().api_sheet())
     return 0
@@ -601,8 +601,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--verbose", action="store_true")
     s.set_defaults(fn=cmd_audit)
 
-    s = sub.add_parser("api", help="print the one-line-per-verb blendy cheat sheet")
-    s.add_argument("--live", action="store_true", help="import blendy inside Blender instead of parsing source")
+    s = sub.add_parser("api", help="print the one-line-per-verb blenduh cheat sheet")
+    s.add_argument("--live", action="store_true", help="import blenduh inside Blender instead of parsing source")
     s.set_defaults(fn=cmd_api)
     return p
 

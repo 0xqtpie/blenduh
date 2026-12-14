@@ -1,12 +1,12 @@
 {
-  "description": "blendy: block ending the turn while the newest Blender review has FAILs or its contact sheet was never accepted",
+  "description": "blenduh: block ending the turn while the newest Blender review has FAILs or its contact sheet was never accepted",
   "hooks": {
     "Stop": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/.claude-plugin/hooks/check_blendy_review.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/.claude-plugin/hooks/check_blenduh_review.py\"",
             "timeout": 10
           }
         ]

@@ -1,4 +1,4 @@
-"""Cross-tool integration proof for blendy + blender_cli.py (Blender 5.3.1, live).
+"""Cross-tool integration proof for blenduh + blender_cli.py (Blender 5.3.1, live).
 
 ONE command runs everything from plain Python 3:
 
@@ -13,7 +13,7 @@ rejected, real token accepted).
 
 Blender phase (this file under ``blender_cli.py run``) exercises all eight tools. The first six
 share one scene:
-``_compat.new_scene`` world / compositor reset, the flat ``import blendy as B`` surface and
+``_compat.new_scene`` world / compositor reset, the flat ``import blenduh as B`` surface and
 ``api_sheet``, ``uv_inspect.analyze_uvs`` on EVERY ``geometry`` builder, real
 ``materials`` x ``textures`` calibration hand-off, and a ceramic pitcher (``lathe`` + ``pipe``
 handle parented with ``motion.parent_at`` + ``uv_dot_grid`` cobalt dots) on a travertine
@@ -22,7 +22,7 @@ plinth beside a knurled anodized dial and brushed-brass cap, lit by
 ``camera.frame``. ``graphics`` (``B.decal_canvas`` + ``B.apply_decal``: silk-screened synth
 faceplate, emissive OLED and a UV dot-grid cup) and ``environment`` (``B.terrain_patch`` +
 ``B.tree_line`` / ``B.pine_tree`` + ``B.scatter`` + ``B.mist_volume`` at dusk) each get their own
-scene, reached only through the flat ``import blendy as B`` surface. It writes five
+scene, reached only through the flat ``import blenduh as B`` surface. It writes five
 verification sheets into ``gallery/``:
 
   gallery/verify_review_sheet.png          B.review(...)  4-panel sheet + burned-in token
@@ -111,9 +111,9 @@ def blender_phase(out):
         warnings.simplefilter("always")
         warnings.simplefilter("error", DeprecationWarning)
         sys.path.insert(0, TOOLS)
-        import blendy as B
-        from blendy import _api
-        from blendy import materials as M
+        import blenduh as B
+        from blenduh import _api
+        from blenduh import materials as M
 
         # ------------------------------------------------------------------ 0
         print("== 0. flat API surface + api_sheet")
@@ -176,11 +176,11 @@ def blender_phase(out):
         check("new_scene: compositor_effects cleared", len(sc.compositor_effects) == 0)
         check("new_scene: no stale lights / node groups / objects",
               len(bpy.data.lights) == 0 and len(bpy.data.objects) == 0
-              and "BlendyPost" not in bpy.data.node_groups)
+              and "BlenduhPost" not in bpy.data.node_groups)
         check("new_scene: exposure back to 0", sc.view_settings.exposure == 0.0)
         with warnings.catch_warnings(record=True) as w2:
             warnings.simplefilter("default")
-            from blendy import _compat
+            from blenduh import _compat
             warnings.filterwarnings("ignore", message=_compat._SUBNORMAL_WARNING, category=UserWarning)
             warnings.warn("The value of the smallest subnormal for <class 'numpy.float64'> type is zero.",
                           UserWarning)
@@ -220,19 +220,19 @@ def blender_phase(out):
             k95, a95 = st["angle_stretch"]["p95"], st["area_stretch"]["p95"]
             uv_table[label] = {"angle_p95": round(k95, 4), "area_p95": round(a95, 4),
                                "fails": [f["code"] for f in v["fails"]], "warns": [w["code"] for w in v["warns"]],
-                               "bands": (ob.get("blendy_params") or {}).get("uv_bands")}
+                               "bands": (ob.get("blenduh_params") or {}).get("uv_bands")}
             check(f"{label:30s} UV ok: angle p95 {k95:.3f} area p95 {a95:.3f} <= 1.45, 0 flipped, 0 overlap",
                   v["ok"] and k95 <= 1.45 and a95 <= 1.45 and st["flipped_tris"] == 0
                   and st["overlap_pct"] == 0.0, str(uv_table[label]))
         check("radius-varying lathes split into UV bands (stretch <= 1.3)",
-              builders["lathe open vase"]["blendy_params"]["uv_bands"] >= 2
+              builders["lathe open vase"]["blenduh_params"]["uv_bands"] >= 2
               and uv_table["lathe open vase"]["angle_p95"] <= 1.3 and uv_table["lathe pitcher (thickness)"]["angle_p95"] <= 1.3)
         check("constant-radius cylinder stays ONE seamless strip",
               builders["chamfered_cylinder"].data.uv_layers.active is not None
               and uv_table["chamfered_cylinder"]["angle_p95"] < 1.1)
         check("STRIP layouts tile on purpose: out-of-[0,1] is a warning, not a fail",
               "UV_OUT_OF_BOUNDS" in uv_table["pipe handle"]["warns"]
-              and builders["pipe handle"]["blendy_uv_layout"] == "STRIP")
+              and builders["pipe handle"]["blenduh_uv_layout"] == "STRIP")
         summary["uv"] = uv_table
 
         # ------------------------------------------------------------------ 3
@@ -243,7 +243,7 @@ def blender_phase(out):
                 continue
             mat = B.create_material(f"X_{preset}", preset)
             bsdf = M._principled_of(mat)
-            ok = mat["blendy_texture_source"] == "textures" and bsdf.inputs["Roughness"].is_linked
+            ok = mat["blenduh_texture_source"] == "textures" and bsdf.inputs["Roughness"].is_linked
             for sock, val in spec["inputs"].items():
                 if sock in ("Base Color", "Roughness"):
                     continue
@@ -305,7 +305,7 @@ def blender_phase(out):
               str([o.name for o in heroes]))
         check("pitcher rests exactly on the plinth (place)", abs(pres["min"][2] - 0.07) < 1e-5, str(pres["min"]))
         check("glaze: textures uv_dot_grid with calibrated ceramic albedo",
-              glaze["blendy_texture_source"] == "textures" and glaze["blendy_pattern"] == "uv_dot_grid"
+              glaze["blenduh_texture_source"] == "textures" and glaze["blenduh_pattern"] == "uv_dot_grid"
               and pitcher.material_slots[0].material is glaze and handle.material_slots[0].material is glaze)
         rig = B.light_rig("softbox_product", subject=heroes)
         sweep = B.backdrop("sweep", subject=heroes)
@@ -313,7 +313,7 @@ def blender_phase(out):
         cam = B.camera("HeroCamera", lens_mm=85.0)
         fr = B.frame(cam, heroes, azimuth_deg=28.0, elevation_deg=16.0, fill_ratio=0.74)
         check("light rig + sweep + post + framed camera",
-              len(rig.get("lights", [])) >= 3 and sweep["blendy_role"] == "backdrop"
+              len(rig.get("lights", [])) >= 3 and sweep["blenduh_role"] == "backdrop"
               and "vignette" in post["chain"] and bpy.context.scene.camera is cam, str(fr)[:120])
         gv = B.audit_geometry()
         mv = B.audit_materials()
@@ -366,7 +366,7 @@ def blender_phase(out):
         shutil.copyfile(cal["path"], g_cal)
         check("calibration sheet: all 21 presets, user scene untouched",
               len(cal["presets"]) == 21 and os.path.exists(g_cal) and bpy.context.scene.name == "Scene"
-              and "BlendyCalib" not in bpy.data.scenes, str(len(cal["presets"])))
+              and "BlenduhCalib" not in bpy.data.scenes, str(len(cal["presets"])))
         cg = M._principled_of(B.create_material("X_clear_glass", "clear_glass"))
         check("v2.0 clear_glass: Transmission Weight 1.0 (no milky haze), thin wall",
               cg.inputs["Transmission Weight"].default_value == 1.0 and cg.inputs["Thin Wall"].default_value,
@@ -402,19 +402,19 @@ def blender_phase(out):
                          accent_index=7 if i == 0 else None)
             cv.text(x, 0.80, lab, scale=4, align="center", valign="middle", color="#f2f3f5")
         cv.grid(0.62, 0.74, 0.33, 0.09, cols=8, rows=1, color="#e6e8ec", width=2, active_cells=[0, 3, 6])
-        cv.text(0.035, 0.09, "BLENDY SYNTH-1", scale=3, color="#ff6a1a")
+        cv.text(0.035, 0.09, "BLENDUH SYNTH-1", scale=3, color="#ff6a1a")
         dmat = B.apply_decal(plate, cv)
         check("B.apply_decal: packed +Z decal material on slot 0, base kept",
-              plate.data.materials[0] is dmat and dmat["blendy_decal_side"] == "+Z"
-              and bpy.data.images[dmat["blendy_decal_image"]].packed_file is not None
-              and dmat["blendy_decal_base"] in bpy.data.materials)
+              plate.data.materials[0] is dmat and dmat["blenduh_decal_side"] == "+Z"
+              and bpy.data.images[dmat["blenduh_decal_image"]].packed_file is not None
+              and dmat["blenduh_decal_base"] in bpy.data.materials)
         screen = B.rounded_box("Screen", size=(0.072, 0.044, 0.002), corner_radius=0.002, edge_bevel=0.0004)
         B.place(screen, on=plate, at=(FW * 0.285, FD * 0.08))
         oled = (B.decal_canvas(720, 440, bg="#04060a")
                 .waveform(0.04, 0.16, 0.92, 0.62, kind="saw", cycles=2.0, grid_color="#152030", width=5)
                 .text(0.05, 0.05, "OSC 1", scale=4, style="pixel", color="#ff9d2e"))
         omat = B.apply_decal(screen, oled, emissive_strength=3.0)
-        check("B.apply_decal emissive display mode", omat["blendy_decal_mode"] == "display")
+        check("B.apply_decal emissive display mode", omat["blenduh_decal_mode"] == "display")
         knobs = []
         for k, (x, col) in enumerate(((0.12, "#d8dadf"), (0.30, "#d8dadf"), (0.48, "#ff6a1a"))):
             kn = B.chamfered_cylinder(f"Knob{k}", radius=0.0105, depth=0.012, bevel_width=0.0012, knurl=36)
@@ -428,7 +428,7 @@ def blender_phase(out):
         dots = B.decal_canvas(1024, 1024, bg=None).dot_grid(cols=22, rows=22, radius_frac=0.26,
                                                             color="#193b8a", stagger=True)
         cmat = B.apply_decal(cup, dots, use_uv=True, roughness=0.12, name="Cup_Dots")
-        check("B.apply_decal(use_uv=True) on a lathe cup", cmat["blendy_decal_mapping"] == "UV")
+        check("B.apply_decal(use_uv=True) on a lathe cup", cmat["blenduh_decal_mapping"] == "UV")
         gfx = [plate, screen, cup, *knobs]
         B.backdrop("sweep", color="#1a1c20", subject=gfx)
         B.light_rig("softbox_product", subject=gfx)
@@ -450,7 +450,7 @@ def blender_phase(out):
         gsheet = B.compose_grid([rtile, canvas_tile], cols=2, tile_size=(rtile.shape[1], rtile.shape[0]),
                                 labels=["CYCLES: APPLY_DECAL FACEPLATE + OLED + UV DOT CUP",
                                         "DECAL_CANVAS SOURCE (1280x480)"],
-                                token=B.generate_view_token(), header="BLENDY GRAPHICS 5.3.1")
+                                token=B.generate_view_token(), header="BLENDUH GRAPHICS 5.3.1")
         g_gfx = B.save_rgba_u8_png(gsheet, os.path.join(GALLERY, "verify_graphics.png"))
         check("gallery/verify_graphics.png written", os.path.getsize(g_gfx) > 50000, g_gfx)
 
@@ -495,7 +495,7 @@ def blender_phase(out):
         lo, hi = B.evaluated_world_bounds(pav)
         mist = B.mist_volume("GroundMist", size=(64.0, 64.0, 3.0), density=0.045, height_falloff=1.1,
                              noise_scale=5.0, exclude_box=((lo.x, hi.x), (lo.y, hi.y), (lo.z, hi.z)))
-        check("B.mist_volume: bounded volume tagged blendy_volume", bool(mist.get("blendy_volume")))
+        check("B.mist_volume: bounded volume tagged blenduh_volume", bool(mist.get("blenduh_volume")))
         B.light_rig("golden_hour", subject=pav, sun_rotation_deg=12.0, sun_elevation_deg=2.5)
         ecam = B.camera("EnvCamera", lens_mm=26.0)
         ecam.location = (3.0, -19.0, 1.9)
@@ -519,7 +519,7 @@ def blender_phase(out):
               f"dark {best[1]:.2f}")
         etile = B.load_image_rgba_u8(e_render["path"])
         esheet = B.compose_grid([etile], cols=1, labels=["DUSK: TREE_LINE + PINE_TREE + TERRAIN + SCATTER + MIST"],
-                                token=B.generate_view_token(), header="BLENDY ENVIRONMENT 5.3.1")
+                                token=B.generate_view_token(), header="BLENDUH ENVIRONMENT 5.3.1")
         g_env = B.save_rgba_u8_png(esheet, os.path.join(GALLERY, "verify_environment.png"))
         check("gallery/verify_environment.png written", os.path.getsize(g_env) > 50000, g_env)
         summary["gallery"] = [g_review, g_uv, g_cal, g_gfx, g_env]
@@ -531,7 +531,7 @@ def blender_phase(out):
     summary.update(checks=len(RESULTS), seconds=round(time.time() - T0, 1), out=out)
     with open(os.path.join(out, "integration_summary.json"), "w") as fh:
         json.dump(summary, fh, indent=2)
-    print(f"\nBLENDY INTEGRATION (Blender phase): ALL {len(RESULTS)} CHECKS PASSED in {time.time() - T0:.1f}s")
+    print(f"\nBLENDUH INTEGRATION (Blender phase): ALL {len(RESULTS)} CHECKS PASSED in {time.time() - T0:.1f}s")
 
 
 # ===========================================================================
@@ -579,12 +579,12 @@ def cli_phase(out):
     blender_out = os.path.join(out, "blender_phase")
     rc, txt, dt = cli("run", os.path.abspath(__file__), "--", blender_out, timeout=1800)
     tail = "\n".join(txt.splitlines()[-12:])
-    print("\n".join("    | " + l for l in txt.splitlines() if l.startswith(("== ", "  FAIL", "BLENDY", "    review"))))
-    check("run: Blender phase passes, exit 0", rc == 0 and "BLENDY INTEGRATION (Blender phase): ALL" in txt,
+    print("\n".join("    | " + l for l in txt.splitlines() if l.startswith(("== ", "  FAIL", "BLENDUH", "    review"))))
+    check("run: Blender phase passes, exit 0", rc == 0 and "BLENDUH INTEGRATION (Blender phase): ALL" in txt,
           f"rc={rc}\n{tail}")
     check("run: startup / render spam filtered", "Blender quit" not in txt and "| Saved:" not in txt
           and not re.search(r"^Blender \d+\.\d+\.\d+ \(hash", txt, re.M))
-    check("run: BLENDY verdict block + PASS lines preserved", "BLENDY REVIEW" in txt and "  PASS  " in txt)
+    check("run: BLENDUH verdict block + PASS lines preserved", "BLENDUH REVIEW" in txt and "  PASS  " in txt)
     with open(os.path.join(blender_out, "integration_summary.json")) as fh:
         summary = json.load(fh)
     blend = os.path.join(blender_out, "integration_scene.blend")
@@ -601,12 +601,12 @@ def cli_phase(out):
     rc, txt, _ = cli("run", ex)
     check("sys.exit(7) -> exact exit code 7", rc == 7 and "exiting 7" in txt, f"rc={rc}")
     mk = script("make.py", "import sys, bpy\nargs = sys.argv[sys.argv.index('--') + 1:]\n"
-                           "print('ARGS', args)\nimport blendy as B\nB.new_scene(quality='draft')\n"
+                           "print('ARGS', args)\nimport blenduh as B\nB.new_scene(quality='draft')\n"
                            "b = B.rounded_box('Saved', size=(0.1, 0.1, 0.1))\n")
     saved = os.path.join(out, "cli_saved.blend")
     rc, txt, _ = cli("run", mk, "--save", saved, "--", "alpha", "--beta")
-    check("run --save + '-- args' (blendy importable via injected path)",
-          rc == 0 and os.path.exists(saved) and "ARGS ['alpha', '--beta']" in txt and "BLENDY saved" in txt, txt[-300:])
+    check("run --save + '-- args' (blenduh importable via injected path)",
+          rc == 0 and os.path.exists(saved) and "ARGS ['alpha', '--beta']" in txt and "BLENDUH saved" in txt, txt[-300:])
     rd = script("read.py", "import bpy\nprint('OBJS', sorted(o.name for o in bpy.data.objects))\n")
     rc, txt, _ = cli("run", rd, "--open", saved)
     check("run --open reopens the saved scene", rc == 0 and "OBJS ['Saved']" in txt, txt[-200:])
@@ -639,7 +639,7 @@ def cli_phase(out):
         report = json.load(fh)
     token = report["token"]
     check("review via CLI: rc 0, verdict block, NEXT accept hint, token NOT printed",
-          rc == 0 and "BLENDY REVIEW" in txt and "blender_cli.py accept" in txt
+          rc == 0 and "BLENDUH REVIEW" in txt and "blender_cli.py accept" in txt
           and not re.search(rf"\b{token}\b", txt.replace(rdir, "")), txt[-300:])
     wrong = next(t for t in ("AAA", "BBB", "CCC") if t != token)
     good_defects = "1. spout lip reads too thick in the detail crop; 2. plinth edge bevel catches no highlight; " \
@@ -669,7 +669,7 @@ def cli_phase(out):
     with open(os.path.join(ddir, "deliver_report.json")) as fh:
         dr = json.load(fh)
     check("deliver: exit code matches verdict (0 iff ok)", rc == (0 if dr["ok"] else 2)
-          and os.path.exists(dr["final_path"]) and "BLENDY DELIVER" in txt, f"rc={rc} ok={dr['ok']}")
+          and os.path.exists(dr["final_path"]) and "BLENDUH DELIVER" in txt, f"rc={rc} ok={dr['ok']}")
     print("    deliver verdict:", dr["ok"], [f["code"] for f in dr["verdict"]["fails"]])
     sdir = os.path.join(out, "deliver_samples")
     rc, txt, _ = cli("deliver", blend, "--out", sdir, "--quality", "draft", "--samples", "8", "--no-save-blend")
@@ -680,7 +680,7 @@ def cli_phase(out):
           and not os.path.exists(os.path.join(sdir, "scene.blend")), f"rc={rc} render={ds['render']}")
     rc, txt, _ = cli("deliver", blend, "--out", sdir, "--samples", "0")
     check("deliver --samples 0 rejected by argparse (rc 2, no Blender)", rc == 2 and "must be >= 1" in txt, txt[-200:])
-    flo = script("floating.py", "import blendy as B\nB.new_scene(quality='draft')\n"
+    flo = script("floating.py", "import blenduh as B\nB.new_scene(quality='draft')\n"
                                 "b = B.rounded_box('Floater', size=(0.2, 0.2, 0.2))\nb.location.z = 0.3\n"
                                 "B.material(b, 'plastic_matte')\nB.light_rig('softbox_product')\n")
     fb = os.path.join(out, "floating.blend")
@@ -694,14 +694,14 @@ def cli_phase(out):
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     if IN_BLENDER:
-        out = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blendy_integration_")
+        out = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blenduh_integration_")
         blender_phase(out)
         return
-    out = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blendy_integration_cli_")
+    out = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blenduh_integration_cli_")
     summary = cli_phase(out)
     n_blender = summary["checks"]
     total = len(RESULTS) + n_blender
-    print(f"\nBLENDY INTEGRATION: ALL {total} CHECKS PASSED ({n_blender} in Blender + {len(RESULTS)} CLI) "
+    print(f"\nBLENDUH INTEGRATION: ALL {total} CHECKS PASSED ({n_blender} in Blender + {len(RESULTS)} CLI) "
           f"in {time.time() - T0:.1f}s  out={out}")
     print("gallery:\n  " + "\n  ".join(summary["gallery"]))
 

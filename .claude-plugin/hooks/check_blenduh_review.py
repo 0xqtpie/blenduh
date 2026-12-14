@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code Stop hook: do not end the turn on a blendy review nobody looked at.
+"""Claude Code Stop hook: do not end the turn on a blenduh review nobody looked at.
 
 Finds the newest ``report.json`` written by ``B.review()`` under the working directory
 (modified within the last 60 minutes). If its ``verdict.ok`` is false or ``accepted`` is
@@ -48,8 +48,8 @@ def recent_reports(root: str, now: float) -> list[tuple[float, str]]:
     return sorted(found, reverse=True)
 
 
-def load_blendy_report(path: str):
-    """The parsed report if ``path`` is a blendy review report, else ``None``."""
+def load_blenduh_report(path: str):
+    """The parsed report if ``path`` is a blenduh review report, else ``None``."""
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -65,7 +65,7 @@ def load_blendy_report(path: str):
 def may_block(path: str, mtime: float, stop_hook_active: bool) -> bool:
     """Count blocks per unchanged report; allow the stop after ``MAX_BLOCKS`` of them."""
     key = hashlib.sha1(path.encode("utf-8")).hexdigest()[:16]
-    state_path = os.path.join(tempfile.gettempdir(), f"blendy_stop_hook_{key}.json")
+    state_path = os.path.join(tempfile.gettempdir(), f"blenduh_stop_hook_{key}.json")
     try:
         with open(state_path, encoding="utf-8") as fh:
             state = json.load(fh)
@@ -104,7 +104,7 @@ def build_reason(report: dict, report_path: str, cwd: str) -> str:
     accepted = bool(report.get("accepted"))
     state = (f"{len(fails)} FAIL" if not ok else "0 FAIL") + (
         ", accepted" if accepted else ", NOT ACCEPTED")
-    lines = [f"BLENDY: the newest review is not finished: {rel(out_dir)} ({state})."]
+    lines = [f"BLENDUH: the newest review is not finished: {rel(out_dir)} ({state})."]
     if not ok:
         top = "; ".join(f"{f.get('code', '?')} {f.get('object', '')}".strip() for f in fails[:3])
         more = f" (+{len(fails) - 3} more)" if len(fails) > 3 else ""
@@ -131,16 +131,16 @@ def main() -> int:
         return 0
     cwd = os.path.abspath(cwd)
     for mtime, path in recent_reports(cwd, time.time()):
-        report = load_blendy_report(path)
+        report = load_blenduh_report(path)
         if report is None:
             continue  # not ours: try the next newest
         verdict_ok = bool(report["verdict"].get("ok", not report["verdict"].get("fails")))
         if verdict_ok and report.get("accepted") is True:
-            return 0  # newest blendy review is clean and was looked at
+            return 0  # newest blenduh review is clean and was looked at
         if may_block(path, mtime, bool(event.get("stop_hook_active"))):
             print(json.dumps({"decision": "block", "reason": build_reason(report, path, cwd)}))
         return 0
-    return 0  # no blendy session here
+    return 0  # no blenduh session here
 
 
 if __name__ == "__main__":

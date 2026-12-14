@@ -1,4 +1,4 @@
-"""Exterior architecture study -- blendy starter (generic study; deliberately matches no eval subject).
+"""Exterior architecture study -- blenduh starter (generic study; deliberately matches no eval subject).
 
 BRIEF  (Stage 0: rewrite these six lines for YOUR subject before touching the code)
   1 Subject : timber pergola over a stone bench in a walled courtyard; hero = slat shadows
@@ -17,7 +17,7 @@ cli = python3 <skill dir>/tools/blender_cli.py
 import argparse
 import sys
 
-import blendy as B
+import blenduh as B
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", default="out/pass1")

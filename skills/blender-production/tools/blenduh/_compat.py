@@ -1,6 +1,6 @@
-"""blendy._compat — verified Blender 5.3.1 foundation layer.
+"""blenduh._compat — verified Blender 5.3.1 foundation layer.
 
-Shared runtime helpers used by every blendy tool module:
+Shared runtime helpers used by every blenduh tool module:
 
 * version gate (Blender >= 5.0, fail loudly below),
 * idempotent scene / collection / datablock management (reruns never make ``.001``),
@@ -27,7 +27,7 @@ import numpy as np
 
 # Blender enables CPU flush-to-zero / denormals-are-zero, so numpy's ``finfo`` probe of the
 # smallest subnormal reads 0.0 and emits a spurious UserWarning on first use. Silence exactly
-# that message (nothing else) for every module that imports blendy.
+# that message (nothing else) for every module that imports blenduh.
 _SUBNORMAL_WARNING = r"The value of the smallest subnormal for <class 'numpy\.float(32|64)'> type is zero\."
 warnings.filterwarnings("ignore", message=_SUBNORMAL_WARNING, category=UserWarning)
 
@@ -39,8 +39,8 @@ except ImportError:  # pragma: no cover - only outside Blender
     Matrix = Vector = None
 
 __all__ = [
-    # version
-    "BLENDER_MIN_VERSION", "blender_version", "check_blender_version",
+    # version & custom-property tags
+    "BLENDER_MIN_VERSION", "blender_version", "check_blender_version", "TAG_PREFIX", "get_tag", "has_tag",
     # scene & collections
     "ensure_collection", "remove_if_exists", "link_to_collection", "hero_objects", "new_scene",
     "STANDARD_COLLECTIONS",
@@ -63,6 +63,30 @@ __all__ = [
 ]
 
 # ---------------------------------------------------------------------------
+# 0. Custom-property tags (``blenduh_*``; legacy ``blendy_*`` still read)
+# ---------------------------------------------------------------------------
+
+TAG_PREFIX = "blenduh_"
+_LEGACY_TAG_PREFIX = "blendy_"  # pre-rename .blend files: read-only fallback, never written
+
+
+def get_tag(idblock, key: str, default=None):
+    """Read custom property ``blenduh_<key>`` from ``idblock``, falling back to the legacy
+    ``blendy_<key>`` so older ``.blend`` files stay readable. Always write ``blenduh_*``."""
+    if idblock is None:
+        return default
+    val = idblock.get(TAG_PREFIX + key)
+    if val is None:
+        val = idblock.get(_LEGACY_TAG_PREFIX + key)
+    return default if val is None else val
+
+
+def has_tag(idblock, key: str) -> bool:
+    """True when ``idblock`` carries ``blenduh_<key>`` or the legacy ``blendy_<key>``."""
+    return idblock is not None and (TAG_PREFIX + key in idblock or _LEGACY_TAG_PREFIX + key in idblock)
+
+
+# ---------------------------------------------------------------------------
 # 1. Version gate
 # ---------------------------------------------------------------------------
 
@@ -72,7 +96,7 @@ BLENDER_MIN_VERSION = (5, 0, 0)
 def blender_version() -> tuple[int, int, int]:
     """Return the running Blender version as ``(major, minor, patch)``."""
     if bpy is None:
-        raise RuntimeError("blendy must run inside Blender (bpy is not importable).")
+        raise RuntimeError("blenduh must run inside Blender (bpy is not importable).")
     v = tuple(bpy.app.version)
     return (int(v[0]), int(v[1]), int(v[2]))
 
@@ -84,7 +108,7 @@ def check_blender_version() -> tuple[int, int, int]:
         need = ".".join(map(str, BLENDER_MIN_VERSION))
         have = ".".join(map(str, v))
         raise RuntimeError(
-            f"blendy requires Blender >= {need} (verified on 5.3.1); running {have}. "
+            f"blenduh requires Blender >= {need} (verified on 5.3.1); running {have}. "
             "Install Blender 5.x — 4.x APIs (action.fcurves, scene.node_tree, use_auto_smooth) "
             "are intentionally unsupported."
         )
@@ -202,7 +226,7 @@ _FALLBACK_TYPES = {"MESH", "CURVE", "ARMATURE", "SURFACE", "META", "FONT", "CURV
 
 
 def _is_backdrop(obj) -> bool:
-    if obj.get("blendy_role") == "backdrop" or obj.get("blendy_backdrop"):
+    if get_tag(obj, "role") == "backdrop" or get_tag(obj, "backdrop"):
         return True
     low = obj.name.lower()
     return low.startswith(("backdrop", "cyclorama", "ground", "floor", "sweep"))
@@ -212,7 +236,7 @@ def hero_objects(scene=None) -> list:
     """Return the hero objects (MESH / CURVE / ARMATURE) in the ``HERO`` collection.
 
     If ``HERO`` is missing or holds no such objects, fall back to every geometry object
-    in the scene that is not a camera, light, empty, or backdrop (``blendy_role ==
+    in the scene that is not a camera, light, empty, or backdrop (``blenduh_role ==
     'backdrop'`` or names like Backdrop*/Ground*/Floor*/Sweep*/Cyclorama*).
     """
     scene = _scene(scene)
@@ -282,7 +306,7 @@ def new_scene(engine: str = "CYCLES", look: str = "AgX - Medium High Contrast",
               exposure: float = 0.0, fps: int = 24, frame_start: int = 1,
               frame_end: int = 120, seed: int = 42, quality: str = "review",
               device: str = "AUTO") -> dict:
-    """Wipe the factory scene and set up a clean, deterministic blendy scene.
+    """Wipe the factory scene and set up a clean, deterministic blenduh scene.
 
     Removes every object & datablock (factory cube/camera/light, orphans), sets metric
     units (1 BU = 1 m, Z-up), timeline, ``HERO``/``SET``/``LIGHTS``/``CAMERAS`` collections,
@@ -320,7 +344,7 @@ def new_scene(engine: str = "CYCLES", look: str = "AgX - Medium High Contrast",
         np.random.seed(seed)
     except Exception:  # pragma: no cover
         pass
-    scene["blendy_seed"] = int(seed)
+    scene["blenduh_seed"] = int(seed)
 
     return {
         "scene": scene,
@@ -724,7 +748,7 @@ def set_gn_input(mod, socket_name: str, value):
     return item
 
 
-def get_or_create_compositor_tree(scene=None, name: str = "BlendyPost"):
+def get_or_create_compositor_tree(scene=None, name: str = "BlenduhPost"):
     """Return ``(tree, group_input, group_output)`` for a fresh compositor effect.
 
     Blender 5.3+: zero-warning ``scene.compositor_effects.new(name)``; any existing effect
@@ -1016,7 +1040,7 @@ def format_verdict_block(title: str, verdict: dict, sheet_path=None, token=None,
     """
     fails = verdict.get("fails", [])
     warns = verdict.get("warns", [])
-    head = f"BLENDY {title}"
+    head = f"BLENDUH {title}"
     if out_dir:
         head += f" {out_dir}"
     head += f"   {len(fails)} FAIL  {len(warns)} WARN"
@@ -1115,7 +1139,7 @@ def save_rgba_u8_png(arr_u8, path) -> str:
     h, w = a.shape[:2]
     path = os.path.abspath(os.fspath(path))
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    img = bpy.data.images.new("_blendy_tmp_png", width=w, height=h, alpha=True, float_buffer=False)
+    img = bpy.data.images.new("_blenduh_tmp_png", width=w, height=h, alpha=True, float_buffer=False)
     try:
         img.colorspace_settings.name = "sRGB"
         _try_set(img, "alpha_mode", "STRAIGHT")

@@ -5,7 +5,7 @@ Protocol: `research/00-fable-architecture-taste.md` §3. Frozen 2026-12-14, befo
 | File | Role |
 |---|---|
 | `challenges.json` | The 5 frozen prompts, output contracts, arms (A / A′ / B), exposure bands and declared template overlap (`c1`, `c5` → `studio_hero.py`; `c3` → `exterior_arch.py`; `c2`, `c4` → none). |
-| `metrics.py` | 40-point objective scorer, run inside headless Blender 5.3.1. **Never imports `blendy`.** |
+| `metrics.py` | 40-point objective scorer, run inside headless Blender 5.3.1. **Never imports `blenduh`.** |
 | `imgio.py` | PNG read/write, area resize and a 5×7 bitmap font. stdlib + numpy. |
 | `compare_sheet.py` | Labelled side-by-side sheets plus anonymised LEFT/RIGHT blind pairs with a hidden key. |
 

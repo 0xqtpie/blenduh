@@ -26,7 +26,7 @@ dom.data.materials.append(m); dom.hide_select = True            # not in HERO: a
 - **Heterogeneous mist:** Texture Coordinate `Object` → Noise (scale 1–2, detail 3–4) → Map Range (0.4–0.7 → 0.2×–1.8× density) → Density. This costs nothing extra in unbiased mode. Use real geometry, not volume noise, for dust motes.
 - **Set dressing shortcut:** `B.mist_volume("Mist", size=(24, 24, 2.2), density=0.035)` builds this bounded domain for you (height falloff, noise wisps, soft edges, `exclude_box=` to keep an interior clear, `emission_strength=` for heat-lit smoke).
   Pair it with `B.terrain_patch` (flat inside `flat_radius`), `B.tree_line` / `B.pine_tree` (organic pines with sky gaps, not cones) and `B.scatter(name, terrain, [rocks], avoid=hero)` (GN Poisson, sources hidden) so exteriors never sit on a stark flat horizon.
-  All are idempotent by name and deterministic per `seed`. Volume objects are tagged `blendy_volume` so `render(clay=True)` hides them.
+  All are idempotent by name and deterministic per `seed`. Volume objects are tagged `blenduh_volume` so `render(clay=True)` hides them.
   Keep mist density 0.03–0.05 per metre over a 2–3 m tall slab; the sun and sky must still read through it.
 - **Exponential height fog:** `Geometry.Position` → Separate Z → divide by −H (falloff height 2–10 m) → Exponent → × base density → Density. Clip the domain top at 4–5 H. `Position` keeps the fog fixed in the world; use `Texture Coordinate.Object` to make it travel with the domain.
 - Phase functions: `ShaderNodeVolumeScatter.phase` ∈ `HENYEY_GREENSTEIN` (fog, shafts, smoke), `FOURNIER_FORAND` (seawater), `DRAINE`, `RAYLEIGH` (clear-air blue), `MIE` (droplets, `Diameter` µm). Principled Volume is always HG.
@@ -46,7 +46,7 @@ dom.data.materials.append(m); dom.hide_select = True            # not in HERO: a
 - A sharp occluder makes sharp shafts: sun angle 0.5–1°, spot `shadow_soft_size` ≤ 0.05, real mullions or leaves as the gobo.
 **Cycles volume settings**
 - Volumes are unbiased null-scattering by default (`volume_biased=False`). In that mode `volume_step_rate` and `volume_max_steps` do nothing (pixel-identical renders).
-- blendy's tiers set `volume_bounces=2`. Set `scene.cycles.volume_bounces = 0` for crisp shafts; keep 1–2 for thick smoke and clouds.
+- blenduh's tiers set `volume_bounces=2`. Set `scene.cycles.volume_bounces = 0` for crisp shafts; keep 1–2 for thick smoke and clouds.
 - Always OIDN, ≥ 128 spp, indirect clamp 3–10.
 
 **EEVEE volume settings**

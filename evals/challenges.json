@@ -1,5 +1,5 @@
 {
-  "schema": "blendy-evals/challenges@1",
+  "schema": "blenduh-evals/challenges@1",
   "frozen": "2026-12-14",
   "source": "research/00-fable-architecture-taste.md section 3 (Fable blueprint)",
   "blender": "5.3.1",
@@ -8,7 +8,7 @@
       "A": {"id": "baseline", "label": "BASELINE (NO SKILL)", "skill_installed": false, "extra_instruction": null},
       "A_prime": {"id": "baseline_generic", "label": "BASELINE + GENERIC LOOP", "skill_installed": false,
                   "extra_instruction": "Iterate: render often, open and look at every render you make, list the visible defects, and fix them before delivering."},
-      "B": {"id": "with_skill", "label": "WITH BLENDY SKILL", "skill_installed": true, "extra_instruction": null}
+      "B": {"id": "with_skill", "label": "WITH BLENDUH SKILL", "skill_installed": true, "extra_instruction": null}
     },
     "same_for_every_arm": ["model", "effort", "harness", "Blender binary", "prompt", "output contract", "budget"],
     "budget": {"wall_minutes": 45, "assets": "procedural only, no downloaded assets"},

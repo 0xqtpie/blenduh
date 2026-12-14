@@ -1,4 +1,4 @@
-"""Live Blender 5.3.1 verification for blendy.graphics (procedural 2D decals & display canvas).
+"""Live Blender 5.3.1 verification for blenduh.graphics (procedural 2D decals & display canvas).
 
 Run:
   /Applications/Blender.app/Contents/MacOS/blender --background --factory-startup \
@@ -31,7 +31,7 @@ TOOLS = os.path.join(os.path.dirname(HERE), "skills", "blender-production", "too
 sys.path.insert(0, TOOLS)
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blendy_graphics_")
+OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blenduh_graphics_")
 os.makedirs(OUT, exist_ok=True)
 
 import bpy  # noqa: E402
@@ -85,9 +85,9 @@ with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
     warnings.simplefilter("error", DeprecationWarning)
 
-    import blendy as B
-    from blendy import _compat as C
-    from blendy import graphics as G
+    import blenduh as B
+    from blenduh import _compat as C
+    from blenduh import graphics as G
 
     # ------------------------------------------------------------------------------------
     print("== 0. module surface")
@@ -404,7 +404,7 @@ with warnings.catch_warnings(record=True) as caught:
             k.text(x, 0.80, lab, scale=4, align="center", valign="middle", color="#f2f3f5")
         k.rounded_rect(0.62, 0.16, 0.33, 0.52, radius=0.02, stroke="#e6e8ec", stroke_width=2)
         k.grid(0.62, 0.74, 0.33, 0.09, cols=8, rows=1, color="#e6e8ec", width=2, active_cells=[0, 3, 6])
-        k.text(0.035, 0.09, "BLENDY SYNTH-1", scale=3, color="#ff6a1a")
+        k.text(0.035, 0.09, "BLENDUH SYNTH-1", scale=3, color="#ff6a1a")
         k.rect(0.03, 0.80, 0.025, 0.1, fill="#ffffff")  # orientation marker: bottom-left
         return k
 
@@ -417,17 +417,17 @@ with warnings.catch_warnings(record=True) as caught:
           and plate.data.materials[0] == dmat)
     check("base anodized material preserved untouched (copied, not mutated)",
           bpy.data.materials.get(anod.name) is anod and len(anod.node_tree.nodes) == base_nodes
-          and dmat["blendy_decal_base"] == anod.name)
-    img = bpy.data.images[dmat["blendy_decal_image"]]
+          and dmat["blenduh_decal_base"] == anod.name)
+    img = bpy.data.images[dmat["blenduh_decal_image"]]
     check("decal image packed, 1280x480, sRGB, straight alpha",
           img.packed_file is not None and tuple(img.size) == (1280, 480)
           and img.colorspace_settings.name == "sRGB" and img.alpha_mode == "STRAIGHT")
-    tex = tree.nodes[dmat["blendy_decal_nodes"]["image"]]
+    tex = tree.nodes[dmat["blenduh_decal_nodes"]["image"]]
     check("Image Texture extension CLIP, fed by object-space coordinates",
           tex.extension == "CLIP" and tex.inputs["Vector"].is_linked
           and any(n.bl_idname == "ShaderNodeTexCoord" and n.outputs["Object"].is_linked for n in tree.nodes))
-    mask = tree.nodes.get("BlendyDecal_Mask")
-    nsplit = tree.nodes.get("BlendyDecal_NormalSplit")
+    mask = tree.nodes.get("BlenduhDecal_Mask")
+    nsplit = tree.nodes.get("BlenduhDecal_NormalSplit")
     check("face mask from object-space normal (TexCoord.Normal -> Z, > 0.5)",
           mask is not None and nsplit is not None
           and nsplit.inputs["Vector"].links[0].from_socket.name == "Normal"
@@ -435,9 +435,9 @@ with warnings.catch_warnings(record=True) as caught:
           and abs(mask.inputs[1].default_value * 0.5 + mask.inputs[2].default_value) < 1e-6)
     mix_bc = bsdf.inputs["Base Color"].links[0].from_node
     check("Base Color <- decal Mix (B = image color, factor = alpha x mask)",
-          mix_bc.name.startswith("BlendyDecal_BaseColor")
+          mix_bc.name.startswith("BlenduhDecal_BaseColor")
           and C.mix_socket(mix_bc, "B").links[0].from_node == tex
-          and C.mix_socket(mix_bc, "Factor").links[0].from_node.name == dmat["blendy_decal_nodes"]["factor"])
+          and C.mix_socket(mix_bc, "Factor").links[0].from_node.name == dmat["blenduh_decal_nodes"]["factor"])
     check("existing Base Color network spliced as Mix A (underlying shader kept)",
           C.mix_socket(mix_bc, "A").is_linked == base_bc_linked)
     mix_r = bsdf.inputs["Roughness"].links[0].from_node
@@ -447,15 +447,15 @@ with warnings.catch_warnings(record=True) as caught:
     check("Metallic spliced: metal A 1.0 outside ink, printed ink B 0.0",
           abs(C.mix_socket(mix_m, "A").default_value - 1.0) < 1e-6 and C.mix_socket(mix_m, "B").default_value == 0.0)
     check("planar bounds = local bbox; canvas aspect matches (ratio 1.0)",
-          np.allclose(dmat["blendy_decal_bounds"], (-FW / 2, FW / 2, -FD / 2, FD / 2), atol=1e-6)
-          and abs(dmat["blendy_decal_aspect_ratio"] - 1.0) < 1e-3, str(tuple(dmat["blendy_decal_bounds"])))
+          np.allclose(dmat["blenduh_decal_bounds"], (-FW / 2, FW / 2, -FD / 2, FD / 2), atol=1e-6)
+          and abs(dmat["blenduh_decal_aspect_ratio"] - 1.0) < 1e-3, str(tuple(dmat["blenduh_decal_bounds"])))
 
     n_mats, n_imgs = len(bpy.data.materials), len(bpy.data.images)
     dmat = G.apply_decal(plate, faceplate_canvas())
     check("rerun apply_decal: rebuilt in place (same counts, no .001)",
           len(bpy.data.materials) == n_mats and len(bpy.data.images) == n_imgs
           and not any(".0" in m.name for m in bpy.data.materials)
-          and not any(".0" in i.name for i in bpy.data.images) and dmat["blendy_decal_base"] == anod.name)
+          and not any(".0" in i.name for i in bpy.data.images) and dmat["blenduh_decal_base"] == anod.name)
     check("side/plane mismatch raises",
           raises(ValueError, G.apply_decal, plate, fcv, plane="XY", side="+Y") is not None)
     check("bad plane raises", raises(ValueError, G.apply_decal, plate, fcv, plane="UV") is not None)
@@ -469,7 +469,7 @@ with warnings.catch_warnings(record=True) as caught:
         emission through an orthographic camera; returns the top-down max-channel image."""
         saved = []
         for m in mat_list:
-            m, fname = m if isinstance(m, tuple) else (m, m["blendy_decal_nodes"]["factor"])
+            m, fname = m if isinstance(m, tuple) else (m, m["blenduh_decal_nodes"]["factor"])
             t = m.node_tree
             out = C._material_output(t)
             prev = out.inputs["Surface"].links[0].from_socket
@@ -554,11 +554,11 @@ with warnings.catch_warnings(record=True) as caught:
     fr = G.decal_canvas(1600, 80, bg=None).text(0.5, 0.5, "MIDI  CV  GATE  OUT", scale=7, align="center",
                                                   valign="middle")
     fmat = G.apply_decal(plate, fr, plane="XZ", name="Faceplate_Front")
-    check("front decal stacks on the top decal (base chain)", fmat["blendy_decal_base"] == "Faceplate_Decal"
-          and fmat["blendy_decal_side"] == "-Y" and plate.data.materials[0] == fmat)
+    check("front decal stacks on the top decal (base chain)", fmat["blenduh_decal_base"] == "Faceplate_Decal"
+          and fmat["blenduh_decal_side"] == "-Y" and plate.data.materials[0] == fmat)
     ffront = probe([fmat], "-Y")
     ftop = probe([fmat], "+Z")
-    base_layer = (fmat, bpy.data.materials["Faceplate_Decal"]["blendy_decal_nodes"]["factor"])
+    base_layer = (fmat, bpy.data.materials["Faceplate_Decal"]["blenduh_decal_nodes"]["factor"])
     btop = probe([base_layer], "+Z")
     check("front layer: ink on the -Y wall only", ffront.max() > 0.95 and ftop.max() < 0.01,
           f"front {ffront.max():.3f} top {ftop.max():.4f}")
@@ -568,8 +568,8 @@ with warnings.catch_warnings(record=True) as caught:
     dmat = G.apply_decal(plate, faceplate_canvas())  # rebuilt in place (old handle is gone)
     fmat = G.apply_decal(plate, fr, plane="XZ", name="Faceplate_Front")
     check("rerunning both decals: chain Front -> Decal -> anodized, no .001",
-          fmat["blendy_decal_base"] == "Faceplate_Decal"
-          and bpy.data.materials["Faceplate_Decal"]["blendy_decal_base"] == anod.name
+          fmat["blenduh_decal_base"] == "Faceplate_Decal"
+          and bpy.data.materials["Faceplate_Decal"]["blenduh_decal_base"] == anod.name
           and not any(".0" in m.name for m in bpy.data.materials))
 
     # ------------------------------------------------------------------------------------
@@ -588,7 +588,7 @@ with warnings.catch_warnings(record=True) as caught:
           and abs(ob.inputs["Roughness"].default_value - 0.04) < 1e-6
           and abs(ob.inputs["Coat Weight"].default_value - 0.9) < 1e-6
           and abs(ob.inputs["Emission Strength"].default_value - 3.0) < 1e-6
-          and ob.inputs["Emission Color"].is_linked and omat["blendy_decal_mode"] == "display")
+          and ob.inputs["Emission Color"].is_linked and omat["blenduh_decal_mode"] == "display")
     em_mix = ob.inputs["Emission Color"].links[0].from_node
     check("Emission Color <- decal image (masked by alpha x +Z mask)",
           C.mix_socket(em_mix, "B").links[0].from_node.bl_idname == "ShaderNodeTexImage"
@@ -606,18 +606,18 @@ with warnings.catch_warnings(record=True) as caught:
                                                         stagger=True)
     cmat = G.apply_decal(cup, dots, use_uv=True, roughness=0.12, name="Cup_Dots")
     cn = cmat.node_tree.nodes
-    ctex = cn[cmat["blendy_decal_nodes"]["image"]]
+    ctex = cn[cmat["blenduh_decal_nodes"]["image"]]
     check("UV mode: ShaderNodeUVMap -> Image Texture, REPEAT, no face mask",
           ctex.inputs["Vector"].links[0].from_node.bl_idname == "ShaderNodeUVMap"
-          and ctex.extension == "REPEAT" and cn.get("BlendyDecal_Mask") is None
-          and cmat["blendy_decal_mapping"] == "UV")
+          and ctex.extension == "REPEAT" and cn.get("BlenduhDecal_Mask") is None
+          and cmat["blenduh_decal_mapping"] == "UV")
 
     # ------------------------------------------------------------------------------------
     print("== 16. packed image persistence (.blend save + reload, temp PNGs gone)")
     blend = os.path.join(OUT, "test_graphics.blend")
     bpy.ops.wm.save_as_mainfile(filepath=blend, copy=True)
     want = {n: np.array(bpy.data.images[n].pixels[:], dtype=np.float32)
-            for n in (dmat["blendy_decal_image"], omat["blendy_decal_image"], cmat["blendy_decal_image"])}
+            for n in (dmat["blenduh_decal_image"], omat["blenduh_decal_image"], cmat["blenduh_decal_image"])}
     with bpy.data.libraries.load(blend, link=False) as (src, dst):
         dst.images = list(want)
     ok = True

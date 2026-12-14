@@ -189,7 +189,7 @@ def check_skill(body: str, raw: str) -> list[str]:
 
     # Preset / pattern / rig names must exist as string literals in the toolkit source.
     source = ""
-    pkg = os.path.join(SKILL_DIR, "tools", "blendy")
+    pkg = os.path.join(SKILL_DIR, "tools", "blenduh")
     for fname in sorted(os.listdir(pkg)):
         if fname.endswith(".py"):
             with open(os.path.join(pkg, fname), encoding="utf-8") as fh:
@@ -198,7 +198,7 @@ def check_skill(body: str, raw: str) -> list[str]:
         if re.match(r"- \*\*(Materials|Patterns|Light rigs|Backdrops)\*\*", line):
             for token in re.findall(r"`([A-Za-z][A-Za-z0-9_]+)`", line.split(":", 1)[1]):
                 if f'"{token}"' not in source and f"'{token}'" not in source:
-                    problems.append(f"`{token}` is not a name in tools/blendy/*.py")
+                    problems.append(f"`{token}` is not a name in tools/blenduh/*.py")
     return problems
 
 

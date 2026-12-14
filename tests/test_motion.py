@@ -1,4 +1,4 @@
-"""Live Blender 5.3.1 verification for blendy.motion (Tool 6).
+"""Live Blender 5.3.1 verification for blenduh.motion (Tool 6).
 
 Run:
   /Applications/Blender.app/Contents/MacOS/blender --background --factory-startup \
@@ -22,7 +22,7 @@ TOOLS = os.path.join(os.path.dirname(HERE), "skills", "blender-production", "too
 sys.path.insert(0, TOOLS)
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blendy_motion_")
+OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blenduh_motion_")
 os.makedirs(OUT, exist_ok=True)
 
 import bpy  # noqa: E402
@@ -85,8 +85,8 @@ with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
     warnings.simplefilter("error", DeprecationWarning)
 
-    import blendy as B
-    from blendy import motion as M
+    import blenduh as B
+    from blenduh import motion as M
 
     print("== 0. module surface")
     for verb in M.__all__:
@@ -173,7 +173,7 @@ with warnings.catch_warnings(record=True) as caught:
         ok = True
     check("scalar on vector prop without index raises", ok)
     rig_k = B.make_armature_chain("KeyRig", [(8, 0, 0), (8, 0, 0.5), (8, 0, 1.0)])
-    bname = rig_k["blendy_chain"][1]
+    bname = rig_k["blenduh_chain"][1]
     pfc = B.key(rig_k, f'pose.bones["{bname}"].rotation_euler', {1: 0.0, 20: math.radians(30)}, index=0)
     check("pose bone key: rotation_mode -> XYZ, grouped by bone",
           rig_k.pose.bones[bname].rotation_mode == "XYZ" and pfc[0].group is not None and pfc[0].group.name == bname)
@@ -202,7 +202,7 @@ with warnings.catch_warnings(record=True) as caught:
     res = B.stagger_keys(chain, "rotation_euler", {1: 0.0, 20: math.radians(40)}, offset_frames=3, index=1)
     firsts = [fcs[0].keyframe_points[0].co.x for fcs in res]
     check("stagger offsets 0/3/6", firsts == [1.0, 4.0, 7.0], str(firsts))
-    res2 = B.stagger_keys([rig_k, rig_k], [f'pose.bones["{n}"].rotation_euler' for n in rig_k["blendy_chain"]],
+    res2 = B.stagger_keys([rig_k, rig_k], [f'pose.bones["{n}"].rotation_euler' for n in rig_k["blenduh_chain"]],
                           [{30: 0.0, 40: 0.3}, {30: 0.0, 40: 0.4}], offset_frames=2, index=2)
     check("stagger across pose bones (prop list + per-object values)",
           res2[1][0].keyframe_points[0].co.x == 32.0 and abs(res2[1][0].keyframe_points[1].co.y - 0.4) < 1e-6)
@@ -217,7 +217,7 @@ with warnings.catch_warnings(record=True) as caught:
     check("no armature.layers on 5.x", "layers" not in arm.bl_rna.properties)
     check("bone collections Deform/Controls", sorted(c.name for c in arm.collections) == ["Controls", "Deform"]
           and len(arm.collections["Deform"].bones) == 2)
-    check("collinear chain pre-bent", bool(rig["blendy_prebent"]))
+    check("collinear chain pre-bent", bool(rig["blenduh_prebent"]))
     check("IK on last bone, chain_count=2, pole set",
           rig.pose.bones["fore"].constraints[0].type == "IK" and rig.pose.bones["fore"].constraints[0].chain_count == 2
           and rig.pose.bones["fore"].constraints[0].pole_target is rig)
@@ -231,7 +231,7 @@ with warnings.catch_warnings(record=True) as caught:
 
     pop = rest_pop(rig, ["upper", "fore"])
     check("0.0 rest-pose pop with exact pole angle", pop < 5e-5,
-          f"pop {pop:.2e}, pole_angle {math.degrees(rig['blendy_pole_angle']):.2f} deg")
+          f"pop {pop:.2e}, pole_angle {math.degrees(rig['blenduh_pole_angle']):.2f} deg")
 
     def reach(r, ctrl, tip_bone, want):
         pb = r.pose.bones[ctrl]
@@ -250,7 +250,7 @@ with warnings.catch_warnings(record=True) as caught:
     rig2 = B.make_armature_chain("HingeArm", [(1.5, -3, 0), (1.5, -3, 0.8), (1.5, -3, 1.6), (1.5, -3, 2.2)],
                                  ik_target=True, hinge_axis=(1, 0, 0))
     vl.update()
-    names2 = list(rig2["blendy_chain"])
+    names2 = list(rig2["blenduh_chain"])
     check("hinge roll: local Z == hinge axis", all(abs((rig2.data.bones[n].matrix_local.to_3x3() @ Vector((0, 0, 1))).dot(Vector((1, 0, 0)))) > 0.999
                                                    for n in names2))
     check("hinge IK locks X/Y", all(rig2.pose.bones[n].lock_ik_x and rig2.pose.bones[n].lock_ik_y
@@ -266,21 +266,21 @@ with warnings.catch_warnings(record=True) as caught:
     rig3 = B.make_armature_chain("OffPlane", [(3, -3, 0), (3.2, -3.1, 1.0), (3, -3, 2)], ik_target=True,
                                  pole_target=pole_obj)
     vl.update()
-    pop3 = rest_pop(rig3, rig3["blendy_chain"])
-    check("off-plane pole Object: 0.0 rest pop", pop3 < 1e-4 and not rig3["blendy_prebent"],
-          f"pop {pop3:.2e} angle {math.degrees(rig3['blendy_pole_angle']):.1f}")
+    pop3 = rest_pop(rig3, rig3["blenduh_chain"])
+    check("off-plane pole Object: 0.0 rest pop", pop3 < 1e-4 and not rig3["blenduh_prebent"],
+          f"pop {pop3:.2e} angle {math.degrees(rig3['blenduh_pole_angle']):.1f}")
     rig_again = B.make_armature_chain("IKArm", [(0, -3, 0), (0, -3, 1), (0, -3, 2)], ik_target=True)
     check("rebuild is idempotent (no .001)", rig_again.name == "IKArm" and "IKArm.001" not in bpy.data.objects
           and "IKArm_Data.001" not in bpy.data.armatures)
     part = box("ForePart", (-0.05, -3.05, 1.1), (0.05, -2.95, 1.9))
     vl.update()
     pv = world_verts(part)
-    B.parent_at(part, rig_again, bone_name=rig_again["blendy_chain"][1])
+    B.parent_at(part, rig_again, bone_name=rig_again["blenduh_chain"][1])
     check("bone parenting keeps matrix_world (no tail jump)", part.parent_type == "BONE"
           and np.abs(world_verts(part) - pv).max() < 1e-5)
-    fore_pb = rig_again.pose.bones[rig_again["blendy_chain"][1]]
+    fore_pb = rig_again.pose.bones[rig_again["blenduh_chain"][1]]
     rel0 = (rig_again.matrix_world @ fore_pb.matrix).inverted() @ part.matrix_world.translation
-    err4 = reach(rig_again, "CTRL_ik_IKArm", rig_again["blendy_chain"][1], (0.0, -2.5, 1.4))
+    err4 = reach(rig_again, "CTRL_ik_IKArm", rig_again["blenduh_chain"][1], (0.0, -2.5, 1.4))
     rel1 = (rig_again.matrix_world @ fore_pb.matrix).inverted() @ part.matrix_world.translation
     check("bone-parented part follows the IK bone", err4 < 1e-3 and (rel1 - rel0).length < 1e-5
           and (part.matrix_world.translation - Vector((0, -3, 1.5))).length > 0.05,
@@ -354,8 +354,8 @@ with warnings.catch_warnings(record=True) as caught:
     vlp = B.analyze_motion(loop, loop=True)
     check("loop closure checked", "MOT_LOOP_NOT_CLOSED" in codes(vlp)
           and abs(vlp["stats"]["end_pose_closure_m"] - 0.1) < 1e-4)
-    vbone = B.analyze_motion((rig_k, rig_k["blendy_chain"][1]), frame_start=1, frame_end=48)
-    check("analyze (armature, bone) target", vbone["stats"]["object"] == f"KeyRig:{rig_k['blendy_chain'][1]}"
+    vbone = B.analyze_motion((rig_k, rig_k["blenduh_chain"][1]), frame_start=1, frame_end=48)
+    check("analyze (armature, bone) target", vbone["stats"]["object"] == f"KeyRig:{rig_k['blenduh_chain'][1]}"
           and vbone["stats"]["angular_speed"]["max"] > 0)
 
     # ------------------------------------------------------------------------------------
@@ -378,7 +378,7 @@ with warnings.catch_warnings(record=True) as caught:
     vx = B.check_joint_integrity([(l1, l2, (0, 0, 0.55), (0, 0, 0))], tolerance=0.002)
     check("explicit local anchors (4-tuple) hold", vx["ok"] and not vx["stats"]["joints"][0]["anchor_inferred"],
           f"drift {vx['stats']['max_drift_m']:.2e}")
-    vbj = B.check_joint_integrity([((rig_again, rig_again["blendy_chain"][1]), part)], frame_start=1, frame_end=5)
+    vbj = B.check_joint_integrity([((rig_again, rig_again["blenduh_chain"][1]), part)], frame_start=1, frame_end=5)
     check("(armature, bone) parent joint holds", vbj["ok"], f"drift {vbj['stats']['max_drift_m']:.2e}")
 
     # ------------------------------------------------------------------------------------

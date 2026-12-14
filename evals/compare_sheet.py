@@ -1,6 +1,6 @@
 """evals/compare_sheet.py -- side-by-side comparison PNGs for the A/B evals (stdlib + numpy).
 
-Runs with plain ``python3`` (or inside Blender). Never imports blendy.
+Runs with plain ``python3`` (or inside Blender). Never imports blenduh.
 
   python3 evals/compare_sheet.py --challenge c1_pocket_synth \
       --arm baseline=runs/c1/A/r1 --arm with_skill=runs/c1/B/r1 --out runs/c1/compare [--seed 7]
@@ -8,7 +8,7 @@ Runs with plain ``python3`` (or inside Blender). Never imports blendy.
 An arm is ``NAME=PATH``; PATH is a run directory (``final.png`` plus, when every arm has them,
 the harness artefacts ``eval_uv_swap.png`` / ``eval_filmstrip.png`` as extra rows) or a single PNG.
 Known names get the protocol labels: ``baseline`` -> BASELINE (NO SKILL), ``with_skill`` ->
-WITH BLENDY SKILL, ``baseline_generic`` -> BASELINE + GENERIC LOOP.
+WITH BLENDUH SKILL, ``baseline_generic`` -> BASELINE + GENERIC LOOP.
 
 Writes into ``--out``:
 * ``compare_<challenge>.png``         labelled sheet, every arm side by side (for humans, after judging);
@@ -36,7 +36,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import imgio  # noqa: E402
 
-LABELS = {"baseline": "BASELINE (NO SKILL)", "with_skill": "WITH BLENDY SKILL",
+LABELS = {"baseline": "BASELINE (NO SKILL)", "with_skill": "WITH BLENDUH SKILL",
           "baseline_generic": "BASELINE + GENERIC LOOP"}
 ROWS = ("final.png", "eval_uv_swap.png", "eval_filmstrip.png")
 BG = (0.07, 0.07, 0.08)
@@ -117,7 +117,7 @@ def build_sheet(title: str, columns: list, rows: list, width: int) -> np.ndarray
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Side-by-side and blind comparison sheets for the blendy evals.")
+    ap = argparse.ArgumentParser(description="Side-by-side and blind comparison sheets for the blenduh evals.")
     ap.add_argument("--challenge", required=True)
     ap.add_argument("--arm", action="append", required=True, help="NAME=RUN_DIR_OR_PNG (repeat, >= 2)")
     ap.add_argument("--out", required=True)

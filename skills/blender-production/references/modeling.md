@@ -4,7 +4,7 @@
 > 1. Build in metres at real size, Z up, scale `(1,1,1)`. Every part rests on something: `B.place(obj, on=...)`, never hand-typed Z.
 > 2. No raw primitive in the hero. Every visible hard edge carries a bevel: 0.5–2 mm product, 2–5 mm furniture, 5–20 mm architecture.
 > 3. Form in three passes: silhouette (lathe/loft/extrude), then secondary breakup (seams, insets, gaps), then tertiary detail (knurl, text, fasteners).
-> 4. blendy builders author distortion-free UVs and tag them `blendy_uv_authored`. Don't re-unwrap them. Use UVs only for directional patterns, dots, labels and export.
+> 4. blenduh builders author distortion-free UVs and tag them `blenduh_uv_authored`. Don't re-unwrap them. Use UVs only for directional patterns, dots, labels and export.
 > 5. GN inputs in 5.3: `mod.properties.inputs.<identifier>.value` or `B.set_gn_input(mod, "Name", v)`. `mod["Socket_2"]` raises `TypeError`.
 
 ## 1. Real-world scale (metres)
@@ -34,7 +34,7 @@ Scale tells: a bevel highlight invisible in the close-up means the width is too 
 ## 3. Builders (all metres, idempotent by name, origin at the bottom unless stated)
 
 ```python
-import blendy as B
+import blenduh as B
 body = B.rounded_box("Body", size=(0.24, 0.09, 0.022), corner_radius=0.012, edge_bevel=0.0015)
 knob = B.chamfered_cylinder("Knob", radius=0.009, depth=0.012, bevel_width=0.0006,
                             knurl=48, knurl_style="DIAMOND")       # or "STRAIGHT"; 0 = smooth
@@ -48,7 +48,7 @@ handle = B.pipe("Handle", [(0.11, 0, 0.18), (0.17, 0, 0.17), (0.19, 0, 0.11), (0
 plate = B.extrude_profile("Plate", outline_xy, depth=0.003, bevel_width=0.0005)
 blob = B.fuse_organic("Creature", [head, torso, arm], voxel_size=0.004, smooth_iterations=4)
 B.boolean_cut(body, cutter, bevel_width=0.0008)                    # solver="AUTO"
-label = B.emboss_text("Label", "BLENDY", size=0.006, extrude=0.0003)
+label = B.emboss_text("Label", "BLENDUH", size=0.006, extrude=0.0003)
 B.place(label, on=body, at=(-0.05, -0.03))
 ```
 
@@ -94,7 +94,7 @@ print([(w.type, w.message) for w in mod.node_warnings])          # empty-result 
 
 | Case | Coordinates | Action |
 |---|---|---|
-| 3D procedural (noise, stone, wood, concrete) | `OBJECT` (blendy default) | Ignore UVs. Apply scale so metres stay metres. |
+| 3D procedural (noise, stone, wood, concrete) | `OBJECT` (blenduh default) | Ignore UVs. Apply scale so metres stay metres. |
 | Directional pattern (brushed lines, weave on a curved part) | `UV` | Builder UVs or `smart_unwrap_and_pack` |
 | Dots, grids, stripes, labels (`uv_dot_grid`) | `UV` | Must pass `analyze_uvs`; match texel density across parts |
 | Bake / export / game asset | `UV` in `[0,1]` | Build with `uv_fit="ATLAS"` |

@@ -1,4 +1,4 @@
-"""blendy.motion — Tool 6: rigging, slotted-action authoring, motion QA, filmstrips, MP4.
+"""blenduh.motion — Tool 6: rigging, slotted-action authoring, motion QA, filmstrips, MP4.
 
 Verified against Blender 5.3.1. Hard rules baked in:
 
@@ -454,8 +454,8 @@ def make_armature_chain(name, joints, bone_names=None, ik_target=None, pole_targ
     * Bone collections ``Deform`` / ``Controls`` + color palettes (chain THEME03, IK THEME01,
       pole THEME09).
 
-    Returns the armature Object; ``rig["blendy_chain"]`` lists the chain bone names and
-    ``rig["blendy_pole_angle"]`` the computed pole angle (radians) when a pole is used.
+    Returns the armature Object; ``rig["blenduh_chain"]`` lists the chain bone names and
+    ``rig["blenduh_pole_angle"]`` the computed pole angle (radians) when a pole is used.
     """
     pts = [_vec(p) for p in joints]
     if len(pts) < 2:
@@ -607,9 +607,9 @@ def make_armature_chain(name, joints, bone_names=None, ik_target=None, pole_targ
                 pb[pole_name].color.palette = "THEME09"
                 controls.assign(arm.bones[pole_name])
             ik.pole_angle = float(pole_angle)
-            rig["blendy_pole_angle"] = float(pole_angle)
-    rig["blendy_chain"] = list(names)
-    rig["blendy_prebent"] = bool(prebent)
+            rig["blenduh_pole_angle"] = float(pole_angle)
+    rig["blenduh_chain"] = list(names)
+    rig["blenduh_prebent"] = bool(prebent)
     _vl_update()
     return rig
 
@@ -1330,7 +1330,7 @@ def render_motion_filmstrip(scene, output_path, num_frames=8, frame_start=None, 
     elif r.engine == "BLENDER_EEVEE":
         saved["samples"] = scene.eevee.taa_render_samples
     C.configure_render_engine(scene, engine=r.engine, quality=quality)
-    tmp = tempfile.mkdtemp(prefix="blendy_film_")
+    tmp = tempfile.mkdtemp(prefix="blenduh_film_")
     tiles = []
     t0 = time.time()
     try:

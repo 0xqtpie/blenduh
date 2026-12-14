@@ -31,7 +31,7 @@ B.audit_lighting()
 
 - **Subject scaling.** The numbers are authored for a 1 m bounding-box diagonal: sizes and distances × diag, watts × diag². `subject` may be an object, a list, or `None` (→ `B.hero_objects()` → 1 m cube). Rig **after** placing the geometry.
 - `key_azimuth` is measured from the camera side (−Y) toward camera-left. 30–50° gives the classic 3/4 key. Side or back light reads as form; a light behind the camera flattens everything.
-- Re-running replaces every `BlendyLight_*` object. `light_rig` sets `scene.view_settings.exposure` (preset value + `exposure_offset`), so set exposure through `exposure_offset` or after the call. `preserve_exposure=True` keeps the scene's current exposure (+ `exposure_offset`) instead, e.g. when re-rigging a calibrated shot.
+- Re-running replaces every `BlenduhLight_*` object. `light_rig` sets `scene.view_settings.exposure` (preset value + `exposure_offset`), so set exposure through `exposure_offset` or after the call. `preserve_exposure=True` keeps the scene's current exposure (+ `exposure_offset`) instead, e.g. when re-rigging a calibrated shot.
 - Gradient cards are Cycles light node trees (`Geometry.Parametric` → radial SMOOTHSTEP → Emission Strength); EEVEE ignores light node trees and shows them as uniform cards.
 - **Backdrops** (`B.BACKDROP_KINDS`): `sweep` (cove radius about 1.5× subject), `table`, `terrace`, `ground`. All are solid slabs, never zero-thickness planes, and tagged as support surfaces for the geometry audit. Keep sweep albedo at 0.40–0.45 for high-key work and 0.05 for moody; never 0.9+ white, which clips and kills separation.
 - `audit_lighting` codes: `LIGHT_NONE`, `LIGHT_WORLD_ONLY`, `LIGHT_DEFAULT_POINT` (factory 1000 W point), `LIGHT_HARD_ZERO_SIZE`, `LIGHT_WORLD_WASHOUT`, `LIGHT_FLAT_RATIO`, `LIGHT_EXPOSURE_SKY`, `LIGHT_EXPOSURE_EXTREME`.
@@ -96,7 +96,7 @@ key_obj.light_linking.blocker_collection = blockers     # shadow linking (Cycles
 
 ## 6. EEVEE parity and interiors
 
-- EEVEE metals reflect black in studio scenes unless `scene.eevee.use_raytracing = True` (blendy's EEVEE tiers set it).
+- EEVEE metals reflect black in studio scenes unless `scene.eevee.use_raytracing = True` (blenduh's EEVEE tiers set it).
 - **EEVEE interiors leak world light** (a blue wash; saturation 0.12 vs 0.59 in Cycles) unless a `VOLUME` irradiance probe encloses the whole room, walls included. Ray tracing alone does not fix it.
 
 ```python

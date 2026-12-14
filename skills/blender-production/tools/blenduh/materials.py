@@ -1,10 +1,10 @@
-"""blendy.materials — Tool 3: calibrated OpenPBR materials, lighting rigs, backdrops,
+"""blenduh.materials — Tool 3: calibrated OpenPBR materials, lighting rigs, backdrops,
 compositor post and material / lighting audits (verified on Blender 5.3.1).
 
 * ``MATERIAL_PRESETS`` — 21 measured, linear Rec.709 Principled BSDF presets
   (``physicallybased.info`` conductor F0 + F82 edge tint, opaque dielectric albedo kept in
   ``0.02-0.85``). Roughness is ALWAYS driven by metre-scaled procedural breakup (via
-  ``blendy.textures`` when available, else an inline two-octave noise network), so no
+  ``blenduh.textures`` when available, else an inline two-octave noise network), so no
   preset ships as flat CG plastic.
 * ``material`` / ``create_material`` — build or rebuild in place (no ``.001``), assign to
   one object or many.
@@ -63,7 +63,7 @@ __all__ = [
 #   props           node enums applied BEFORE sockets (subsurface_method unlocks sockets)
 #   inputs          Principled BSDF socket defaults (exact 5.3.1 names)
 #   roughness_range (min, max) the procedural breakup maps onto
-#   pattern         blendy.textures.build_pbr_pattern() pattern name (or None)
+#   pattern         blenduh.textures.build_pbr_pattern() pattern name (or None)
 #   bump            inline micro-bump strength (0 = none)
 #   tangent         True -> radial ShaderNodeTangent for anisotropic brushing
 #   scale_m         default feature size in metres for the procedural breakup
@@ -297,7 +297,7 @@ def _blackbody_rgb(temp_k: float):
     return tuple(c / m for c in rgb)
 
 
-# --- inline procedural fallbacks (used when blendy.textures is not available) ---------
+# --- inline procedural fallbacks (used when blenduh.textures is not available) ---------
 
 def _coords(tree, scale_m: float, loc=(-1200, 0)):
     tc = tree.nodes.new("ShaderNodeTexCoord")
@@ -320,13 +320,13 @@ def _inline_roughness_breakup(mat, bsdf, rmin: float, rmax: float, scale_m: floa
     tree = mat.node_tree
     vec = _coords(tree, scale_m)
     macro = tree.nodes.new("ShaderNodeTexNoise")
-    macro.name = "Blendy_RoughMacro"
+    macro.name = "Blenduh_RoughMacro"
     macro.location = (-700, 150)
     macro.inputs["Scale"].default_value = 1.0
     macro.inputs["Detail"].default_value = 6.0
     macro.inputs["Roughness"].default_value = 0.55
     micro = tree.nodes.new("ShaderNodeTexNoise")
-    micro.name = "Blendy_RoughMicro"
+    micro.name = "Blenduh_RoughMicro"
     micro.location = (-700, -150)
     micro.inputs["Scale"].default_value = 9.0
     micro.inputs["Detail"].default_value = 4.0
@@ -345,7 +345,7 @@ def _inline_roughness_breakup(mat, bsdf, rmin: float, rmax: float, scale_m: floa
     blend.inputs[1].default_value = 0.65
     tree.links.new(blend.outputs[0], mix.inputs[2])
     mr = tree.nodes.new("ShaderNodeMapRange")
-    mr.name = "Blendy_RoughnessRange"
+    mr.name = "Blenduh_RoughnessRange"
     mr.location = (-280, 100)
     mr.clamp = True
     mr.inputs["From Min"].default_value = 0.30
@@ -356,7 +356,7 @@ def _inline_roughness_breakup(mat, bsdf, rmin: float, rmax: float, scale_m: floa
     tree.links.new(mr.outputs["Result"], bsdf.inputs["Roughness"])
     if bump > 0.0 and not bsdf.inputs["Normal"].is_linked:
         bp = tree.nodes.new("ShaderNodeBump")
-        bp.name = "Blendy_MicroBump"
+        bp.name = "Blenduh_MicroBump"
         bp.location = (-280, -200)
         bp.inputs["Strength"].default_value = float(bump)
         bp.inputs["Distance"].default_value = 0.0005
@@ -369,7 +369,7 @@ def _inline_magma_cracks(mat, bsdf, scale_m: float, strength: float, temp_k: flo
     tree = mat.node_tree
     vec = _coords(tree, scale_m, loc=(-1200, -500))
     vor = tree.nodes.new("ShaderNodeTexVoronoi")
-    vor.name = "Blendy_MagmaCracks"
+    vor.name = "Blenduh_MagmaCracks"
     vor.feature = "DISTANCE_TO_EDGE"
     vor.location = (-700, -500)
     vor.inputs["Scale"].default_value = 1.0
@@ -401,21 +401,21 @@ def _shadow_transparent_mix(mat, bsdf, tint):
     out = next((n for n in outs if n.is_active_output), outs[0] if outs else None)
     if out is None:
         return None
-    for nm in ("Blendy_ShadowMix", "Blendy_ShadowPath", "Blendy_ShadowTransparent"):
+    for nm in ("Blenduh_ShadowMix", "Blenduh_ShadowPath", "Blenduh_ShadowTransparent"):
         old = tree.nodes.get(nm)
         if old is not None:
             tree.nodes.remove(old)
     surf = out.inputs["Surface"]
     src = surf.links[0].from_socket if surf.is_linked else bsdf.outputs["BSDF"]
     lp = tree.nodes.new("ShaderNodeLightPath")
-    lp.name = "Blendy_ShadowPath"
+    lp.name = "Blenduh_ShadowPath"
     lp.location = (out.location.x - 220, out.location.y + 260)
     tr = tree.nodes.new("ShaderNodeBsdfTransparent")
-    tr.name = "Blendy_ShadowTransparent"
+    tr.name = "Blenduh_ShadowTransparent"
     tr.location = (out.location.x - 220, out.location.y - 200)
     tr.inputs["Color"].default_value = tuple(max(0.0, min(1.0, float(c))) for c in tint[:3]) + (1.0,)
     mix = tree.nodes.new("ShaderNodeMixShader")
-    mix.name = "Blendy_ShadowMix"
+    mix.name = "Blenduh_ShadowMix"
     mix.location = (out.location.x - 20, out.location.y)
     out.location = (out.location.x + 200, out.location.y)
     tree.links.new(lp.outputs["Is Shadow Ray"], mix.inputs["Fac"])
@@ -427,8 +427,8 @@ def _shadow_transparent_mix(mat, bsdf, tint):
 
 def _inline_imperfections(mat, bsdf, wear: float, smudge: float, dust: float):
     """Minimal fallback: smudge widens the roughness band, dust adds a grey sheen,
-    wear polishes the low end. ``blendy.textures.add_imperfections`` does the real thing."""
-    mr = mat.node_tree.nodes.get("Blendy_RoughnessRange")
+    wear polishes the low end. ``blenduh.textures.add_imperfections`` does the real thing."""
+    mr = mat.node_tree.nodes.get("Blenduh_RoughnessRange")
     if mr is not None:
         lo = mr.inputs["To Min"].default_value
         hi = mr.inputs["To Max"].default_value
@@ -441,7 +441,7 @@ def _inline_imperfections(mat, bsdf, wear: float, smudge: float, dust: float):
 
 
 def _textures_module():
-    """Lazily import the sibling ``blendy.textures`` tool (None if not installed yet)."""
+    """Lazily import the sibling ``blenduh.textures`` tool (None if not installed yet)."""
     try:
         from . import textures  # noqa: WPS433 - deliberate lazy import
     except ImportError:
@@ -465,7 +465,7 @@ def _apply_calibration(bsdf, spec: dict, preset: str, color, overrides: dict, em
                        rmin: float, rmax: float):
     """Apply a preset's enums, socket defaults, colour, overrides and albedo clamp to ``bsdf``.
 
-    Idempotent: called once on the fresh BSDF and again after ``blendy.textures`` rebuilt the
+    Idempotent: called once on the fresh BSDF and again after ``blenduh.textures`` rebuilt the
     tree. Linked sockets (pattern-driven Base Color / Roughness) keep their links; their
     ``default_value`` still records the calibrated value for viewport colour and audits.
     Returns the clamped base colour (RGBA).
@@ -561,7 +561,7 @@ def _texture_params(tex, pattern: str, cls: str, base, rmin: float, rmax: float,
 def _build_material(name: str, spec: dict, preset: str, color=None, roughness=None,
                     wear=0.0, smudge=0.0, dust=0.0, scale_m=None, **overrides):
     if bpy is None:
-        raise RuntimeError("blendy.materials must run inside Blender.")
+        raise RuntimeError("blenduh.materials must run inside Blender.")
     overrides = dict(overrides)
     temp_k = overrides.pop("temp_k", None)
     strength = overrides.pop("strength", None)
@@ -596,7 +596,7 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
 
     base = _apply_calibration(bsdf, spec, preset, color, overrides, emission, rmin, rmax)
 
-    # Procedural breakup from blendy.textures FIRST (it rebuilds the whole tree), seeded with
+    # Procedural breakup from blenduh.textures FIRST (it rebuilds the whole tree), seeded with
     # the calibrated albedo / roughness band, then the preset calibration is re-applied on top
     # so Specular Tint, Coat, IOR, Sheen, SSS and user overrides are never lost.
     tex = _textures_module() if use_textures else None
@@ -612,13 +612,13 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
     if cls == "emissive":
         t_k = float(temp_k if temp_k is not None else emission.get("temp_k", 3000.0))
         strg = float(strength if strength is not None else emission.get("strength", 2.5))
-        mat["blendy_temp_k"] = t_k
+        mat["blenduh_temp_k"] = t_k
         if not emission.get("cracks"):
             if "color" in emission:
                 _set_input(bsdf, "Emission Color", emission["color"])
             else:
                 bb = tree.nodes.new("ShaderNodeBlackbody")
-                bb.name = "Blendy_Blackbody"
+                bb.name = "Blenduh_Blackbody"
                 bb.location = (-280, -400)
                 bb.inputs["Temperature"].default_value = t_k
                 tree.links.new(bb.outputs["Color"], bsdf.inputs["Emission Color"])
@@ -640,7 +640,7 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
         thin = bool(_find_socket(bsdf, "Thin Wall").default_value)
         mat.thickness_mode = "SLAB" if thin else "SPHERE"
 
-    # Inline roughness breakup when blendy.textures did not drive Roughness.
+    # Inline roughness breakup when blenduh.textures did not drive Roughness.
     if not bsdf.inputs["Roughness"].is_linked:
         _inline_roughness_breakup(mat, bsdf, rmin, rmax, scale_m, bump=bump)
     if cls == "emissive" and emission.get("cracks") and not bsdf.inputs["Emission Strength"].is_linked:
@@ -661,7 +661,7 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
     if shadow_transparent:
         tw = float(_find_socket(bsdf, "Transmission Weight").default_value)
         _shadow_transparent_mix(mat, bsdf, tuple(float(c) * (0.92 if tw > 0.3 else 1.0) for c in vb[:3]))
-    mat["blendy_shadow_transparent"] = shadow_transparent
+    mat["blenduh_shadow_transparent"] = shadow_transparent
     if cls == "emissive":
         ec = emission.get("color") or _blackbody_rgb(emission["temp_k"]) + (1.0,)
         mat.diffuse_color = (ec[0], ec[1], ec[2], 1.0)
@@ -669,11 +669,11 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
         mat.diffuse_color = (vb[0], vb[1], vb[2], 1.0)
     mat.roughness = 0.5 * (rmin + rmax)
     mat.metallic = 1.0 if cls == "metal" else 0.0
-    mat["blendy_preset"] = preset
-    mat["blendy_class"] = cls
-    mat["blendy_roughness_range"] = (float(rmin), float(rmax))
-    mat["blendy_texture_source"] = source
-    mat["blendy_imperfections"] = imperf
+    mat["blenduh_preset"] = preset
+    mat["blenduh_class"] = cls
+    mat["blenduh_roughness_range"] = (float(rmin), float(rmax))
+    mat["blenduh_texture_source"] = source
+    mat["blenduh_imperfections"] = imperf
     return mat
 
 
@@ -684,7 +684,7 @@ def create_material(name: str, preset: str, color=None, roughness=None, wear: fl
     ``preset`` in ``MATERIAL_PRESETS``. ``color`` = hex sRGB or linear tuple (opaque
     dielectric albedo is clamped to luminance 0.02-0.85, metals to F0 <= 1).
     ``roughness`` re-centres the preset's physical roughness band; roughness is always
-    driven by metre-scaled procedural breakup (``blendy.textures`` if present, else
+    driven by metre-scaled procedural breakup (``blenduh.textures`` if present, else
     inline noise). ``wear``/``smudge``/``dust`` in 0..1 add imperfections. Overrides:
     any Principled input as snake_case (``coat_weight=0.5``, ``thin_wall=True``) plus
     ``temp_k``/``strength`` (emissive), ``roughness_range=(lo, hi)``, ``bump``,
@@ -757,7 +757,7 @@ _SKY_RECIPES = {
                       sun_size=0.545, exposure=0.6, rot_offset=180.0),
 }
 
-_LIGHT_PREFIX = "BlendyLight_"
+_LIGHT_PREFIX = "BlenduhLight_"
 _REF_DIAG = 1.0  # rig numbers are authored for a subject whose bbox diagonal is 1 m
 # Studio gain: the Research-06 softbox watts (key 90 / rim 160 / top 40) were tuned for a
 # high-key 0.18-grey set. Measured in 5.3.1 on a white Lambert ball they give irradiance
@@ -891,12 +891,12 @@ def _gradient_softbox(light_obj, inner: float = 0.0, outer: float = 1.0):
     ``r = |2 * (u, v) - 1|`` is 0 at the centre and 1 at the edge midpoints. Emission
     Strength = SMOOTHSTEP map of ``r`` from ``inner`` (1.0) to ``outer`` (0.0): a smooth
     centre-to-edge gradient instead of a hard uniform white rectangle in reflections.
-    Rebuild-safe (previous ``Blendy_Grad*`` nodes are replaced). EEVEE ignores light node
+    Rebuild-safe (previous ``Blenduh_Grad*`` nodes are replaced). EEVEE ignores light node
     trees and shows the uniform card. Returns the MapRange node."""
     ld = light_obj.data
     tree = C.ensure_light_nodes(ld)
     nodes, link = tree.nodes, tree.links.new
-    for n in [n for n in nodes if n.name.startswith("Blendy_Grad")]:
+    for n in [n for n in nodes if n.name.startswith("Blenduh_Grad")]:
         nodes.remove(n)
     em = next((n for n in nodes if n.bl_idname == "ShaderNodeEmission"), None)
     if em is None:
@@ -907,20 +907,20 @@ def _gradient_softbox(light_obj, inner: float = 0.0, outer: float = 1.0):
     if not out.inputs["Surface"].is_linked:
         link(em.outputs["Emission"], out.inputs["Surface"])
     geo = nodes.new("ShaderNodeNewGeometry")
-    geo.name = "Blendy_GradGeometry"
+    geo.name = "Blenduh_GradGeometry"
     geo.location = (em.location.x - 800, em.location.y)
     ctr = nodes.new("ShaderNodeVectorMath")
-    ctr.name = "Blendy_GradCentre"
+    ctr.name = "Blenduh_GradCentre"
     ctr.operation = "MULTIPLY_ADD"
     ctr.location = (em.location.x - 600, em.location.y)
     ctr.inputs[1].default_value = (2.0, 2.0, 0.0)
     ctr.inputs[2].default_value = (-1.0, -1.0, 0.0)
     ln = nodes.new("ShaderNodeVectorMath")
-    ln.name = "Blendy_GradRadius"
+    ln.name = "Blenduh_GradRadius"
     ln.operation = "LENGTH"
     ln.location = (em.location.x - 400, em.location.y)
     mr = nodes.new("ShaderNodeMapRange")
-    mr.name = "Blendy_GradFalloff"
+    mr.name = "Blenduh_GradFalloff"
     mr.data_type = "FLOAT"
     mr.interpolation_type = "SMOOTHSTEP"
     mr.clamp = True
@@ -933,7 +933,7 @@ def _gradient_softbox(light_obj, inner: float = 0.0, outer: float = 1.0):
     link(ctr.outputs["Vector"], ln.inputs[0])
     link(ln.outputs["Value"], mr.inputs["Value"])
     link(mr.outputs["Result"], em.inputs["Strength"])
-    light_obj["blendy_gradient"] = (float(inner), float(outer))
+    light_obj["blenduh_gradient"] = (float(inner), float(outer))
     return mr
 
 
@@ -972,8 +972,8 @@ def _negative_fill(coll, name, location, target, size_xy):
     C.set_bsdf_input(bsdf, "Roughness", 0.9)
     me.materials.append(m)
     ob.visible_camera = False  # invisible to camera, still darkens reflections + bounce
-    ob["blendy_role"] = "backdrop"  # never treated as hero geometry
-    ob["blendy_rig"] = True
+    ob["blenduh_role"] = "backdrop"  # never treated as hero geometry
+    ob["blenduh_rig"] = True
     return ob
 
 
@@ -995,7 +995,7 @@ def _world_flat(scene, color, strength=1.0):
     bg.inputs["Color"].default_value = C.parse_color(color)
     bg.inputs["Strength"].default_value = float(strength)
     tree.links.new(bg.outputs["Background"], out.inputs["Surface"])
-    world["blendy_world"] = "flat"
+    world["blenduh_world"] = "flat"
     return world
 
 
@@ -1020,11 +1020,11 @@ def _world_studio_split(scene, camera_color=(0.012, 0.012, 0.014), light_strengt
     mid = els.new(0.52)
     mid.color = (*horizon, 1.0)
     bg_light = n.new("ShaderNodeBackground")
-    bg_light.name = "Blendy_DomeLight"
+    bg_light.name = "Blenduh_DomeLight"
     bg_light.location = (-100, 100)
     bg_light.inputs["Strength"].default_value = float(light_strength)
     bg_cam = n.new("ShaderNodeBackground")
-    bg_cam.name = "Blendy_CameraBackdrop"
+    bg_cam.name = "Blenduh_CameraBackdrop"
     bg_cam.location = (-100, -150)
     bg_cam.inputs["Color"].default_value = (*camera_color, 1.0)
     bg_cam.inputs["Strength"].default_value = 1.0
@@ -1040,7 +1040,7 @@ def _world_studio_split(scene, camera_color=(0.012, 0.012, 0.014), light_strengt
     link(bg_light.outputs[0], mix.inputs[1])  # Fac=0 -> lighting dome
     link(bg_cam.outputs[0], mix.inputs[2])    # Fac=1 -> camera backdrop
     link(mix.outputs[0], out.inputs["Surface"])
-    world["blendy_world"] = "studio_split"
+    world["blenduh_world"] = "studio_split"
     return world
 
 
@@ -1063,7 +1063,7 @@ def _world_sky(scene, elevation, rotation, air, aerosol, ozone, sun_disc, sun_si
     bg.inputs["Strength"].default_value = float(strength)
     tree.links.new(sky.outputs["Color"], bg.inputs["Color"])
     tree.links.new(bg.outputs["Background"], out.inputs["Surface"])
-    world["blendy_world"] = "sky"
+    world["blenduh_world"] = "sky"
     return world, sky
 
 
@@ -1106,7 +1106,7 @@ def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset
                          _SHEEN_WATTS * w * float(options.get("sheen_strength", 1.0)), kelvin=5600,
                          size=_SHEEN_SIZE[0] * k, size_y=_SHEEN_SIZE[1] * k, spread_deg=100.0)
         _gradient_softbox(top, inner=0.0, outer=1.0)
-        top["blendy_role"] = "sheen_card"
+        top["blenduh_role"] = "sheen_card"
         flag = _negative_fill(coll, P + "NegFill", _polar(center, k, -(az + 120.0), 2.5, 0.2), center,
                               (1.6 * k, 2.0 * k))
         for L, block in ((rim, False), (top, True)):
@@ -1189,7 +1189,7 @@ def _build_rig(scene, preset, objs, key_azimuth, key_fill_stops, exposure_offset
 
     base_exposure = kept_exposure if preserve_exposure else float(exposure)
     scene.view_settings.exposure = base_exposure + float(exposure_offset)
-    scene["blendy_light_rig"] = preset
+    scene["blenduh_light_rig"] = preset
     return {
         "preset": preset,
         "lights": lights,
@@ -1226,7 +1226,7 @@ def light_rig(preset: str, subject=None, key_azimuth: float = 40.0, key_fill_sto
     twilight, ozone 2.2) and ``night_practical`` (deep-blue night +
     warm practical). Sizes, distances and watts scale from the subject's evaluated bounds
     (``subject`` may be an object, a list, or None -> ``hero_objects()`` -> 1 m cube).
-    Re-running replaces the previous ``BlendyLight_*`` rig. ``key_azimuth`` is measured
+    Re-running replaces the previous ``BlenduhLight_*`` rig. ``key_azimuth`` is measured
     from the camera side (-Y) toward camera-left; sky sun rotation follows it.
     Gradient cards use Cycles light node trees (EEVEE shows them as uniform cards).
     ``preserve_exposure=True`` keeps the scene's current view exposure (+ ``exposure_offset``)
@@ -1358,8 +1358,8 @@ def backdrop(kind: str = "sweep", color=_DEFAULT_BACKDROP_COLOR, size=None, subj
         C.set_smooth_shading(ob)
     else:
         C.set_smooth_shading(ob, auto_smooth_angle_deg=30.0, weighted_normals=True)
-    ob["blendy_role"] = "backdrop"
-    ob["blendy_backdrop"] = kind
+    ob["blenduh_role"] = "backdrop"
+    ob["blenduh_backdrop"] = kind
 
     mat_name = f"{name}_Mat"
     if material_preset:
@@ -1370,7 +1370,7 @@ def backdrop(kind: str = "sweep", color=_DEFAULT_BACKDROP_COLOR, size=None, subj
                               scale_m=0.25 * s)
     ob.data.materials.clear()
     ob.data.materials.append(mat)
-    ob["blendy_dims"] = dims
+    ob["blenduh_dims"] = dims
     return ob
 
 
@@ -1381,7 +1381,7 @@ def backdrop(kind: str = "sweep", color=_DEFAULT_BACKDROP_COLOR, size=None, subj
 def compositor_post(scene=None, bloom: float = 0.10, bloom_threshold: float = 1.0,
                     dispersion: float = 0.002, vignette: float = 0.12, contrast: float = 0.0,
                     warm_highlights: bool = False) -> dict:
-    """Build the ``BlendyPost`` compositor effect (Blender 5.3 ``compositor_effects``).
+    """Build the ``BlenduhPost`` compositor effect (Blender 5.3 ``compositor_effects``).
 
     Chain: Glare ``Bloom`` (Quality High, threshold ``bloom_threshold`` so diffuse whites
     never bloom, Strength ``bloom``; skipped at 0) -> Lens Distortion ``Radial`` with
@@ -1391,7 +1391,7 @@ def compositor_post(scene=None, bloom: float = 0.10, bloom_threshold: float = 1.
     Re-running replaces the effect (idempotent). Returns ``{tree, nodes, chain}``.
     """
     scene = C._scene(scene)
-    tree, gin, gout = C.get_or_create_compositor_tree(scene, "BlendyPost")
+    tree, gin, gout = C.get_or_create_compositor_tree(scene, "BlenduhPost")
     nodes, links = tree.nodes, tree.links
     for l in list(links):
         links.remove(l)
@@ -1496,7 +1496,7 @@ def compositor_post(scene=None, bloom: float = 0.10, bloom_threshold: float = 1.
     gout.location = (x + 100, 0)
     links.new(curr, gout.inputs["Image"])
     scene.render.use_compositing = True
-    return {"tree": tree, "nodes": made, "chain": chain, "effect": "BlendyPost"}
+    return {"tree": tree, "nodes": made, "chain": chain, "effect": "BlenduhPost"}
 
 
 # ---------------------------------------------------------------------------
@@ -1601,7 +1601,7 @@ def audit_materials(targets=None) -> dict:
                     if geo["boundary_edges"] > 0 or geo["min_extent"] < 1e-4:
                         fails.append({"code": "MAT_ZERO_THICK_GLASS", "object": obj.name,
                                       "value": geo["boundary_edges"], "limit": "closed + thick or Thin Wall",
-                                      "fix": f"B.material(obj, '{mat.get('blendy_preset', 'clear_glass')}', thin_wall=True) or Solidify"})
+                                      "fix": f"B.material(obj, '{C.get_tag(mat, 'preset', 'clear_glass')}', thin_wall=True) or Solidify"})
                 if mat.name in checked:
                     continue
                 checked.add(mat.name)
@@ -1748,7 +1748,7 @@ def audit_lighting(scene=None, subject=None) -> dict:
 
     stats = {"lights": len(lights), "light_names": [o.name for o in lights], "world": world,
              "exposure": exposure, "key_fill_ratio": ratio, "fill_light": fill_name,
-             "rig": scene.get("blendy_light_rig")}
+             "rig": C.get_tag(scene, "light_rig")}
     return C.make_verdict(fails, warns, stats)
 
 
@@ -1791,7 +1791,7 @@ def render_calibration_sheet(preset_names=None, output_path=None, quality: str =
     if tier not in C.QUALITY_TIERS:
         raise ValueError(f"quality must be one of {list(C.QUALITY_TIERS)}")
     if output_path is None:
-        output_path = os.path.join(tempfile.mkdtemp(prefix="blendy_calib_"), "calibration_sheet.png")
+        output_path = os.path.join(tempfile.mkdtemp(prefix="blenduh_calib_"), "calibration_sheet.png")
     output_path = os.path.abspath(output_path)
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     tile = _TILE_PX[tier]
@@ -1799,9 +1799,9 @@ def render_calibration_sheet(preset_names=None, output_path=None, quality: str =
     win = bpy.context.window
     prev_scene = bpy.context.scene
     user_engine = prev_scene.render.engine
-    scn = bpy.data.scenes.new("BlendyCalib")
-    scn.world = bpy.data.worlds.new("BlendyCalib_World")
-    pre = "BlendyCalib_"
+    scn = bpy.data.scenes.new("BlenduhCalib")
+    scn.world = bpy.data.worlds.new("BlenduhCalib_World")
+    pre = "BlenduhCalib_"
     t0 = time.time()
     tiles, labels, tile_stats = [], [], {}
     try:
@@ -1846,7 +1846,7 @@ def render_calibration_sheet(preset_names=None, output_path=None, quality: str =
         token = C.generate_view_token()
         cols = min(len(tiles), 7 if len(tiles) > 12 else 4)
         grid = C.compose_grid(tiles, cols=cols, labels=labels, token=token,
-                              header=f"BLENDY MATERIAL CALIBRATION  {len(tiles)} PRESETS  {light_preset.upper()}")
+                              header=f"BLENDUH MATERIAL CALIBRATION  {len(tiles)} PRESETS  {light_preset.upper()}")
         C.save_rgba_u8_png(grid, output_path)
     finally:
         if win is not None:

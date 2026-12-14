@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents and contributors developing the `blendy` repository. To **use** the skill rather than modify it, read [skills/blender-production/SKILL.md](skills/blender-production/SKILL.md).
+Guidance for coding agents and contributors developing the `blenduh` repository. To **use** the skill rather than modify it, read [skills/blender-production/SKILL.md](skills/blender-production/SKILL.md).
 
 ## Commands
 
@@ -25,7 +25,7 @@ done
 python3 tests/test_mcp_bridge.py
 python3 tests/test_integration.py
 
-# Score an evaluation run independently (never imports blendy)
+# Score an evaluation run independently (never imports blenduh)
 "$BLENDER" --background --factory-startup --python-exit-code 3 \
   --python evals/metrics.py -- --challenge c1_pocket_synth --dir <run_dir> --out <score_json>
 ```
@@ -37,5 +37,5 @@ python3 tests/test_integration.py
 3. **Zero external pip dependencies:** Everything in `skills/blender-production/tools/` uses Python stdlib + Blender's bundled `bpy`, `bmesh`, `mathutils`, `bpy_extras`, and `numpy`.
 4. **No double-AgX on contact sheets:** Never call `bpy.data.images.save_render()` on already-sRGB tiles. Use `_compat.save_rgba_u8_png()`.
 5. **Keep `SKILL.md` lean (`<= 185` lines, aim for `<= 175`):** `scripts/generate_adapters.py --check` enforces line budget, live verb/default sync, required v2.0 verbs, preset list sync, and reference path existence.
-6. **Keep `evals/` independent:** `evals/metrics.py` must NEVER import `blendy`. Do not modify frozen prompts or thresholds in `evals/challenges.json` / `evals/metrics.py` without re-scoring all arms.
+6. **Keep `evals/` independent:** `evals/metrics.py` must NEVER import `blenduh`. Do not modify frozen prompts or thresholds in `evals/challenges.json` / `evals/metrics.py` without re-scoring all arms.
 7. **Look at actual renders:** Whenever changing shaders, lighting rigs, framing, or geometry UV math, re-render the affected gallery sheets and inspect the PNG pixels directly before committing.

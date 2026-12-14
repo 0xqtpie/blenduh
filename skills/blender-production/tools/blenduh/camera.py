@@ -1,4 +1,4 @@
-"""blendy.camera — Tool 5: cinematography, auto-framing, unified render / review / deliver.
+"""blenduh.camera — Tool 5: cinematography, auto-framing, unified render / review / deliver.
 
 Verified against Blender 5.3.1. Hard rules baked in (see research/07, 12, 14):
 
@@ -68,7 +68,7 @@ _RENDERABLE = {"MESH", "CURVE", "SURFACE", "FONT", "META", "CURVES", "POINTCLOUD
 _STD_STOPS = (5.6, 6.3, 7.1, 8.0, 9.0, 10.0, 11.0, 13.0, 14.0, 16.0)
 _FSTOP_MIN, _FSTOP_MAX = 5.6, 16.0
 _EDGE_MARGIN = 0.04
-_AUDIT_CAMERAS = ("BlendyAuditDetail", "BlendyAuditOverview")
+_AUDIT_CAMERAS = ("BlenduhAuditDetail", "BlenduhAuditOverview")
 
 
 # ---------------------------------------------------------------------------
@@ -358,12 +358,13 @@ def camera(name: str = "HeroCamera", lens_mm: float = 85.0, fstop: float | None 
     if fstop is not None:
         dof.use_dof = True
         dof.aperture_fstop = float(fstop)
-        obj["blendy_fstop"] = float(fstop)
+        obj["blenduh_fstop"] = float(fstop)
     else:
         dof.use_dof = False
-        if "blendy_fstop" in obj:
-            del obj["blendy_fstop"]
-    obj["blendy_architectural"] = bool(architectural_shift)
+        for k in ("blenduh_fstop", "blendy_fstop"):  # also clear the legacy pre-rename tag
+            if k in obj:
+                del obj[k]
+    obj["blenduh_architectural"] = bool(architectural_shift)
     obj.rotation_mode = "XYZ"
     obj.scale = (1.0, 1.0, 1.0)
     C.link_to_collection(obj, collection)
@@ -477,9 +478,9 @@ def _frame_points(cam, pts, azimuth_deg=35.0, elevation_deg=20.0, fill_ratio=0.7
     elif cd.dof.use_dof and cd.dof.focus_object is None:
         cd.dof.focus_distance = focus
 
-    cam["blendy_center"] = [float(c) for c in ctr]
-    cam["blendy_fill"] = fill
-    cam["blendy_distance"] = float(d)
+    cam["blenduh_center"] = [float(c) for c in ctr]
+    cam["blenduh_fill"] = fill
+    cam["blenduh_distance"] = float(d)
 
     return {
         "distance": float(d),
@@ -529,7 +530,7 @@ def frame(cam, targets=None, azimuth_deg: float = 35.0, elevation_deg: float = 2
     Returns ``{distance, fill_x, fill_y, clipped_edge, focus_distance, fstop, shift, ...}``.
     """
     if architectural_shift is None:
-        architectural_shift = bool(cam.get("blendy_architectural", False)) if cam is not None else False
+        architectural_shift = bool(C.get_tag(cam, "architectural", False)) if cam is not None else False
     objs = _resolve_targets(targets)
     pts = _collect_points(objs)
     return _frame_points(cam, pts, azimuth_deg, elevation_deg, fill_ratio, rule_of_thirds,
@@ -631,7 +632,7 @@ def animate_camera(cam, target=None, keys=None, orbit_sweep_deg: float | None = 
         cur_az, cur_el = 35.0, float(elevation_deg)
     cd = cam.data
     tx, ty, _hfit, _aspect = _frustum(cam, scene)
-    fill = float(fill_ratio if fill_ratio is not None else cam.get("blendy_fill", 0.72))
+    fill = float(fill_ratio if fill_ratio is not None else C.get_tag(cam, "fill", 0.72))
 
     def required_distance(az, el):
         r, u, f, _v = _basis(az, el)
@@ -773,13 +774,13 @@ def _volume_only_material(mat) -> bool:
 
 def _is_volume_only(obj) -> bool:
     """Mist / smoke / fog containers: a ``VOLUME`` object, an object tagged
-    ``obj["blendy_volume"] = True``, or a mesh whose every assigned material is volume-only.
+    ``obj["blenduh_volume"] = True``, or a mesh whose every assigned material is volume-only.
 
     A clay ``material_override`` or the hero mask's white emission would turn these into opaque
     blocks, so they are hidden from both renders."""
     if obj.type == "VOLUME":
         return True
-    if bool(obj.get("blendy_volume", False)):
+    if bool(C.get_tag(obj, "volume", False)):
         return True
     if obj.type not in _MESHABLE:
         return False
@@ -823,11 +824,11 @@ def _tree_samples_uv(tree, seen=None) -> bool:
 
 
 def samples_uv(obj) -> bool:
-    """True when ``obj`` actually needs its UVs: tagged ``obj["blendy_require_uv"]``, or one of
+    """True when ``obj`` actually needs its UVs: tagged ``obj["blenduh_require_uv"]``, or one of
     its materials reads a UV coordinate (linked Texture Coordinate ``UV`` / UV Map output, an
     Image Texture with an unlinked Vector, tangent-space normal map or UV tangent).
     Object-space procedural materials (every ``B.material`` preset by default) do not."""
-    if bool(obj.get("blendy_require_uv", False)):
+    if bool(C.get_tag(obj, "require_uv", False)):
         return True
     return any(_tree_samples_uv(getattr(s.material, "node_tree", None))
                for s in obj.material_slots if s.material is not None)
@@ -912,14 +913,14 @@ def render_hero_mask(output_path, targets=None, camera=None, resolution=(320, 18
         saved.set(vs, "gamma", 1.0)
         saved.set(cam.data.dof, "use_dof", False)
 
-        black_world = bpy.data.worlds.new("_BlendyMaskWorld")
+        black_world = bpy.data.worlds.new("_BlenduhMaskWorld")
         bg = next((n for n in C.ensure_world_nodes(black_world).nodes
                    if n.bl_idname == "ShaderNodeBackground"), None)
         if bg is not None:
             bg.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
             bg.inputs["Strength"].default_value = 0.0
         saved.set(scene, "world", black_world)
-        white = _emission_material("_BlendyMaskWhite", (1.0, 1.0, 1.0, 1.0), 1.0)
+        white = _emission_material("_BlenduhMaskWhite", (1.0, 1.0, 1.0, 1.0), 1.0)
         saved.set(vl, "material_override", white)
         _hide_volume_only(saved, scene)
         for o in scene.objects:
@@ -1145,7 +1146,7 @@ def analyze_render_image(image_path, hero_mask=None, min_p50_lum: float = 0.14,
 # ---------------------------------------------------------------------------
 
 def _clay_material():
-    name = "_BlendyClay"
+    name = "_BlenduhClay"
     C.remove_if_exists(name, "MATERIAL")
     mat = bpy.data.materials.new(name)
     bsdf = C.get_bsdf(mat)
@@ -1312,7 +1313,7 @@ def _run_audits(scene, targets, image_verdict, include_uv=False, include_motion=
 
     hero = [o for o in _resolve_targets(targets)]
     # Smart UV gating: include_uv=True audits every hero mesh; otherwise only meshes whose
-    # materials actually sample UVs (or are tagged blendy_require_uv) can FAIL on UVs, so an
+    # materials actually sample UVs (or are tagged blenduh_require_uv) can FAIL on UVs, so an
     # object-space procedural part (knurled knob, screw, slab) never costs an unwrap pass.
     meshes = [o for o in hero if o.type == "MESH" and not _is_volume_only(o)]
     uv_objs = meshes if include_uv else [o for o in meshes if samples_uv(o)]
@@ -1394,7 +1395,7 @@ def review(out_dir, targets=None, clay: bool = False, quality: str = "review",
     report (with the token masked).
 
     UV gating: ``include_uv=False`` audits only hero meshes whose materials sample UVs (or
-    tagged ``obj["blendy_require_uv"]``, see ``samples_uv``); ``include_uv=True`` audits
+    tagged ``obj["blenduh_require_uv"]``, see ``samples_uv``); ``include_uv=True`` audits
     every hero mesh. Volume-only objects are hidden in every CLAY render and hero mask.
     """
     scene = _scene()
@@ -1531,7 +1532,7 @@ def deliver(out_dir, targets=None, quality: str = "final", save_blend: bool = Tr
         except ImportError:
             _render_mp4 = None
             extra_warns.append({"code": "DELIVER_NO_MP4", "message": "motion.render_mp4 unavailable",
-                                "fix": "merge blendy.motion or render frames manually"})
+                                "fix": "merge blenduh.motion or render frames manually"})
         if _render_mp4 is not None:
             mp4_path = os.path.join(out_dir, "animation.mp4")
             try:

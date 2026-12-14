@@ -1,4 +1,4 @@
-"""Studio hero look-dev -- blendy starter (generic study; deliberately matches no eval subject).
+"""Studio hero look-dev -- blenduh starter (generic study; deliberately matches no eval subject).
 
 BRIEF  (Stage 0: rewrite these six lines for YOUR subject before touching the code)
   1 Subject : stepped limestone monolith; hero feature = a brass sphere resting on the low step
@@ -24,7 +24,7 @@ import sys
 
 import bpy
 
-import blendy as B
+import blenduh as B
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", default="out/pass1")

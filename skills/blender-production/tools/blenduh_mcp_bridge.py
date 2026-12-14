@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""blendy_mcp_bridge.py -- optional live bridge into an already-open Blender session.
+"""blenduh_mcp_bridge.py -- optional live bridge into an already-open Blender session.
 
 Newline-delimited JSON over TCP, bound to 127.0.0.1 only. Stdlib only on both sides; the file is
 the Blender add-on, the server and the client at once.
@@ -7,22 +7,22 @@ the Blender add-on, the server and the client at once.
 Blender side (every ``bpy`` call runs on Blender's main thread):
 
   GUI:       Edit > Preferences > Add-ons > Install from Disk... (this file), then the
-             "Blendy" tab of the 3D viewport sidebar > Start Bridge.  Or from the Python console:
-             ``import blendy_mcp_bridge as br; br.start_server()``  (pumped by ``bpy.app.timers``)
-  launch:    blender scene.blend --python blendy_mcp_bridge.py -- serve [--port 9876]
-  headless:  blender -b scene.blend --python-exit-code 3 --python blendy_mcp_bridge.py -- serve
+             "Blenduh" tab of the 3D viewport sidebar > Start Bridge.  Or from the Python console:
+             ``import blenduh_mcp_bridge as br; br.start_server()``  (pumped by ``bpy.app.timers``)
+  launch:    blender scene.blend --python blenduh_mcp_bridge.py -- serve [--port 9876]
+  headless:  blender -b scene.blend --python-exit-code 3 --python blenduh_mcp_bridge.py -- serve
              (no event loop in background mode, so ``serve_forever`` pumps the queue itself)
 
 Client side (plain python3, no bpy):
 
-  python3 blendy_mcp_bridge.py ping
-  python3 blendy_mcp_bridge.py scene-info
-  python3 blendy_mcp_bridge.py exec --code "result = [o.name for o in bpy.data.objects]"
-  python3 blendy_mcp_bridge.py exec --file fix_lights.py
-  python3 blendy_mcp_bridge.py render-preview --samples 16 --percentage 50
-  python3 blendy_mcp_bridge.py shutdown
+  python3 blenduh_mcp_bridge.py ping
+  python3 blenduh_mcp_bridge.py scene-info
+  python3 blenduh_mcp_bridge.py exec --code "result = [o.name for o in bpy.data.objects]"
+  python3 blenduh_mcp_bridge.py exec --file fix_lights.py
+  python3 blenduh_mcp_bridge.py render-preview --samples 16 --percentage 50
+  python3 blenduh_mcp_bridge.py shutdown
 
-  from blendy_mcp_bridge import BridgeClient
+  from blenduh_mcp_bridge import BridgeClient
   with BridgeClient() as c:
       c.ping(); c.scene_info(); c.exec_python("result = len(bpy.data.objects)"); c.render_preview()
 
@@ -31,7 +31,7 @@ Commands: ``ping``, ``scene_info``, ``exec_python`` (code -> stdout, stderr, JSO
 ``shutdown`` (stops the server; Blender keeps running unless ``serve_forever`` owns it).
 
 SECURITY: ``exec_python`` runs arbitrary code with your user's rights. The server refuses any bind
-address but loopback, yet any local process can still connect: set ``BLENDY_BRIDGE_TOKEN`` (or pass
+address but loopback, yet any local process can still connect: set ``BLENDUH_BRIDGE_TOKEN`` (or pass
 ``token=``) on both sides to require a shared secret, and stop the bridge when you are done.
 
 Wire format: one JSON object per line. Request ``{"id": 1, "cmd": "ping", "args": {}, "token": ""}``;
@@ -60,11 +60,11 @@ except ImportError:  # plain python3: client only
     bpy = None
 
 bl_info = {
-    "name": "blendy bridge",
-    "author": "blendy",
+    "name": "blenduh bridge",
+    "author": "blenduh",
     "version": (1, 0, 0),
     "blender": (5, 0, 0),
-    "location": "View3D > Sidebar > Blendy",
+    "location": "View3D > Sidebar > Blenduh",
     "description": "Localhost JSON bridge so a coding agent can inspect and drive this Blender session",
     "category": "Development",
 }
@@ -76,7 +76,7 @@ LOOPBACK_NAMES = ("127.0.0.1", "localhost")
 MAX_LINE_BYTES = 16 * 1024 * 1024
 JOB_TIMEOUT_S = 600.0
 PUMP_INTERVAL_S = 0.05
-TOKEN_ENV = "BLENDY_BRIDGE_TOKEN"
+TOKEN_ENV = "BLENDUH_BRIDGE_TOKEN"
 
 
 class BridgeError(RuntimeError):
@@ -158,9 +158,9 @@ def start_server(host=DEFAULT_HOST, port=DEFAULT_PORT, token=None, use_timer=Non
     ``bpy.app.timers`` to pump every 50 ms; otherwise call :func:`pump` / :func:`serve_forever`.
     """
     if host not in LOOPBACK_NAMES:
-        raise ValueError(f"blendy bridge binds to 127.0.0.1 only; refusing host {host!r}")
+        raise ValueError(f"blenduh bridge binds to 127.0.0.1 only; refusing host {host!r}")
     if is_running():
-        raise RuntimeError(f"blendy bridge already running on {server_address()}")
+        raise RuntimeError(f"blenduh bridge already running on {server_address()}")
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
@@ -173,7 +173,7 @@ def start_server(host=DEFAULT_HOST, port=DEFAULT_PORT, token=None, use_timer=Non
     stop = threading.Event()
     _STATE.update(sock=sock, stop=stop, queue=queue.Queue(), host=DEFAULT_HOST, port=sock.getsockname()[1],
                   token=os.environ.get(TOKEN_ENV, "") if token is None else str(token), ns=None)
-    t = threading.Thread(target=_accept_loop, args=(sock, stop), name="blendy-bridge-accept", daemon=True)
+    t = threading.Thread(target=_accept_loop, args=(sock, stop), name="blenduh-bridge-accept", daemon=True)
     _STATE["thread"] = t
     t.start()
     if use_timer is None:
@@ -183,7 +183,7 @@ def start_server(host=DEFAULT_HOST, port=DEFAULT_PORT, token=None, use_timer=Non
             raise RuntimeError("use_timer=True needs Blender (bpy.app.timers)")
         bpy.app.timers.register(_timer, first_interval=PUMP_INTERVAL_S, persistent=True)
         _STATE["timer"] = True
-    print(f"blendy bridge: listening on {DEFAULT_HOST}:{_STATE['port']}"
+    print(f"blenduh bridge: listening on {DEFAULT_HOST}:{_STATE['port']}"
           f"{' (token required)' if _STATE['token'] else ''}", flush=True)
     return DEFAULT_HOST, _STATE["port"]
 
@@ -209,7 +209,7 @@ def stop_server():
         job.response = {"id": job.request.get("id"), "ok": False, "error": "bridge stopped"}
         job.done.set()
     _STATE.update(sock=None, thread=None, stop=None, queue=None, timer=False, host=None, port=None)
-    print("blendy bridge: stopped", flush=True)
+    print("blenduh bridge: stopped", flush=True)
     return True
 
 
@@ -244,7 +244,7 @@ def serve_forever(host=DEFAULT_HOST, port=DEFAULT_PORT, token=None, poll=0.01, i
             if pump():
                 last = time.monotonic()
             elif idle_timeout is not None and time.monotonic() - last > idle_timeout:
-                print("blendy bridge: idle timeout", flush=True)
+                print("blenduh bridge: idle timeout", flush=True)
                 break
             else:
                 time.sleep(poll)
@@ -277,7 +277,7 @@ def _accept_loop(sock, stop):
         if addr[0] != "127.0.0.1":  # defence in depth: the bind already limits this
             conn.close()
             continue
-        t = threading.Thread(target=_serve_conn, args=(conn, stop), name="blendy-bridge-conn", daemon=True)
+        t = threading.Thread(target=_serve_conn, args=(conn, stop), name="blenduh-bridge-conn", daemon=True)
         _STATE["conns"].add(t)
         t.start()
 
@@ -441,7 +441,7 @@ def cmd_exec_python(args):
     if not isinstance(code, str):
         raise TypeError("exec_python needs args.code (a string)")
     if _STATE["ns"] is None or args.get("fresh"):
-        _STATE["ns"] = {"__name__": "__blendy_bridge__", "__builtins__": __builtins__}
+        _STATE["ns"] = {"__name__": "__blenduh_bridge__", "__builtins__": __builtins__}
         if bpy is not None:
             _STATE["ns"].update(bpy=bpy, C=bpy.context, D=bpy.data)
     ns = _STATE["ns"]
@@ -451,7 +451,7 @@ def cmd_exec_python(args):
     t0 = time.time()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
-            exec(compile(code, "<blendy-bridge>", "exec"), ns)  # noqa: S102 -- the bridge's purpose
+            exec(compile(code, "<blenduh-bridge>", "exec"), ns)  # noqa: S102 -- the bridge's purpose
         except BaseException as e:  # noqa: BLE001 -- SystemExit / KeyboardInterrupt must not kill Blender
             exc = {"type": type(e).__name__, "message": str(e), "traceback": traceback.format_exc()[-4000:]}
     return {"stdout": out.getvalue(), "stderr": err.getvalue(), "result": to_jsonable(ns.get("result")),
@@ -466,7 +466,7 @@ def cmd_render_preview(args):
         raise RuntimeError(f"scene {sc.name!r} has no active camera")
     samples = max(1, int(args.get("samples", 16)))
     pct = min(100, max(1, int(args.get("percentage", 50))))
-    path = args.get("path") or os.path.join(tempfile.gettempdir(), "blendy_bridge",
+    path = args.get("path") or os.path.join(tempfile.gettempdir(), "blenduh_bridge",
                                             f"preview_{os.getpid()}_{int(time.time() * 1000)}.png")
     path = os.path.abspath(os.path.expanduser(path))
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -534,7 +534,7 @@ class BridgeClient:
             try:
                 self._sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
             except OSError as e:
-                raise BridgeError(f"cannot reach blendy bridge at {self.host}:{self.port} ({e}); "
+                raise BridgeError(f"cannot reach blenduh bridge at {self.host}:{self.port} ({e}); "
                                   "start it in Blender first (see this file's docstring)") from e
             self._buf = b""
         return self
@@ -598,9 +598,9 @@ class BridgeClient:
 
 # =========================================================================== Blender add-on UI
 if bpy is not None:
-    class BLENDY_OT_bridge_start(bpy.types.Operator):
-        """Start the blendy localhost bridge (127.0.0.1 only)"""
-        bl_idname = "blendy.bridge_start"
+    class BLENDUH_OT_bridge_start(bpy.types.Operator):
+        """Start the blenduh localhost bridge (127.0.0.1 only)"""
+        bl_idname = "blenduh.bridge_start"
         bl_label = "Start Bridge"
 
         port: bpy.props.IntProperty(name="Port", default=DEFAULT_PORT, min=1024, max=65535)
@@ -609,37 +609,37 @@ if bpy is not None:
             try:
                 host, port = start_server(port=self.port, use_timer=True)
             except (OSError, RuntimeError, ValueError) as e:
-                self.report({"ERROR"}, f"blendy bridge: {e}")
+                self.report({"ERROR"}, f"blenduh bridge: {e}")
                 return {"CANCELLED"}
-            self.report({"INFO"}, f"blendy bridge listening on {host}:{port}")
+            self.report({"INFO"}, f"blenduh bridge listening on {host}:{port}")
             return {"FINISHED"}
 
-    class BLENDY_OT_bridge_stop(bpy.types.Operator):
-        """Stop the blendy localhost bridge"""
-        bl_idname = "blendy.bridge_stop"
+    class BLENDUH_OT_bridge_stop(bpy.types.Operator):
+        """Stop the blenduh localhost bridge"""
+        bl_idname = "blenduh.bridge_stop"
         bl_label = "Stop Bridge"
 
         def execute(self, context):
             stop_server()
             return {"FINISHED"}
 
-    class VIEW3D_PT_blendy_bridge(bpy.types.Panel):
-        bl_label = "blendy bridge"
+    class VIEW3D_PT_blenduh_bridge(bpy.types.Panel):
+        bl_label = "blenduh bridge"
         bl_space_type = "VIEW_3D"
         bl_region_type = "UI"
-        bl_category = "Blendy"
+        bl_category = "Blenduh"
 
         def draw(self, context):
             col = self.layout.column()
             if is_running():
                 host, port = server_address()
                 col.label(text=f"Listening on {host}:{port}", icon="LINKED")
-                col.operator(BLENDY_OT_bridge_stop.bl_idname, icon="CANCEL")
+                col.operator(BLENDUH_OT_bridge_stop.bl_idname, icon="CANCEL")
             else:
                 col.label(text="Stopped", icon="UNLINKED")
-                col.operator(BLENDY_OT_bridge_start.bl_idname, icon="PLAY")
+                col.operator(BLENDUH_OT_bridge_start.bl_idname, icon="PLAY")
 
-    _CLASSES = (BLENDY_OT_bridge_start, BLENDY_OT_bridge_stop, VIEW3D_PT_blendy_bridge)
+    _CLASSES = (BLENDUH_OT_bridge_start, BLENDUH_OT_bridge_stop, VIEW3D_PT_blenduh_bridge)
 else:
     _CLASSES = ()
 
@@ -657,9 +657,9 @@ def unregister():
 
 # =========================================================================== CLI
 def _parse(argv):
-    ap = argparse.ArgumentParser(prog="blendy_mcp_bridge.py", description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(prog="blenduh_mcp_bridge.py", description=__doc__.split("\n")[0])
     ap.add_argument("--host", default=DEFAULT_HOST)
-    ap.add_argument("--port", type=int, default=int(os.environ.get("BLENDY_BRIDGE_PORT", DEFAULT_PORT)))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("BLENDUH_BRIDGE_PORT", DEFAULT_PORT)))
     ap.add_argument("--token", default=None, help=f"shared secret (default ${TOKEN_ENV})")
     ap.add_argument("--timeout", type=float, default=JOB_TIMEOUT_S)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -687,7 +687,7 @@ def main(argv=None):
     a = _parse(argv)
     if a.cmd == "serve":
         if bpy is None:
-            sys.exit("`serve` runs inside Blender: blender [-b] scene.blend --python blendy_mcp_bridge.py -- serve")
+            sys.exit("`serve` runs inside Blender: blender [-b] scene.blend --python blenduh_mcp_bridge.py -- serve")
         if bpy.app.background:
             serve_forever(a.host, a.port, a.token, idle_timeout=a.idle_timeout)
         else:
@@ -707,7 +707,7 @@ def main(argv=None):
         else:
             res = c.shutdown()
     except BridgeError as e:
-        print(f"blendy bridge: {e}", file=sys.stderr)
+        print(f"blenduh bridge: {e}", file=sys.stderr)
         return 1
     finally:
         c.close()

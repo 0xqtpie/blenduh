@@ -122,8 +122,8 @@ Object coordinates: Mapping Scale = 1 / feature size, so a 5 mm ring stays 5 mm 
 | Socket assignment never clamps (`Roughness = -10` succeeds) | `B.set_bsdf_input(bsdf, "Coat Weight", 0.5)` raises on typos and lists valid names |
 | Legacy names: `Specular`, `Clearcoat`, `Transmission`, `Sheen`, `Emission` | `Specular IOR Level`, `Coat Weight`, `Transmission Weight`, `Sheen Weight`, `Emission Color`; `Specular Tint` and `Sheen Tint` are now RGBA |
 | `mat.use_nodes` → DeprecationWarning | new materials already have `node_tree`; use `B.ensure_material_nodes(mat)` |
-| Glass black in EEVEE | `mat.use_raytrace_refraction = True` + `scene.eevee.use_raytracing = True` (glass presets set the first; blendy's EEVEE tiers set the second) |
-| Single-plane window glass | `thin_wall=True` (in EEVEE plus `thickness_mode='SLAB'`, which blendy sets) |
+| Glass black in EEVEE | `mat.use_raytrace_refraction = True` + `scene.eevee.use_raytracing = True` (glass presets set the first; blenduh's EEVEE tiers set the second) |
+| Single-plane window glass | `thin_wall=True` (in EEVEE plus `thickness_mode='SLAB'`, which blenduh sets) |
 | Edge wear invisible | Bevel node is Cycles-only, needs hard edges, and reads ~0 on beveled meshes. `AO(inside=True)` works in both engines. `B.add_edge_wear_mask` uses `max(Bevel, AO_inside)` |
 | Pointiness | Cycles-only, constant 0.5 in EEVEE, useless on low-poly |
 | `mat.blend_method = 'CLIP'` silently becomes dithered; `shadow_method` removed | `mat.surface_render_method = 'DITHERED' \| 'BLENDED'`, `use_transparent_shadow` |

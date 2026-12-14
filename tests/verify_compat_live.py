@@ -1,4 +1,4 @@
-"""Live Blender 5.3.1 verification for blendy._compat.
+"""Live Blender 5.3.1 verification for blenduh._compat.
 
 Run:
   /Applications/Blender.app/Contents/MacOS/blender --background --factory-startup \
@@ -22,7 +22,7 @@ TOOLS = os.path.join(os.path.dirname(HERE), "skills", "blender-production", "too
 sys.path.insert(0, TOOLS)
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blendy_verify_")
+OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blenduh_verify_")
 os.makedirs(OUT, exist_ok=True)
 
 import bpy  # noqa: E402
@@ -50,8 +50,8 @@ with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
     warnings.simplefilter("error", DeprecationWarning)
 
-    import blendy as B
-    from blendy import _compat as C
+    import blenduh as B
+    from blenduh import _compat as C
 
     print("== 1. version")
     v = B.check_blender_version()
@@ -218,11 +218,11 @@ with warnings.catch_warnings(record=True) as caught:
     bpy.data.objects.remove(gobj)
 
     # Compositor
-    ctree, cin, cout = B.get_or_create_compositor_tree(sc, "BlendyPost")
-    ctree, cin, cout = B.get_or_create_compositor_tree(sc, "BlendyPost")
+    ctree, cin, cout = B.get_or_create_compositor_tree(sc, "BlenduhPost")
+    ctree, cin, cout = B.get_or_create_compositor_tree(sc, "BlenduhPost")
     check("compositor idempotent (1 effect, no .001)", len(sc.compositor_effects) == 1
-          and sc.compositor_effects[0].node_group == ctree and ctree.name == "BlendyPost"
-          and "BlendyPost.001" not in bpy.data.node_groups)
+          and sc.compositor_effects[0].node_group == ctree and ctree.name == "BlenduhPost"
+          and "BlenduhPost.001" not in bpy.data.node_groups)
     glare = ctree.nodes.new("CompositorNodeGlare")
     glare.inputs["Type"].default_value = "Bloom"
     glare.inputs["Threshold"].default_value = 1.0
@@ -339,7 +339,7 @@ with warnings.catch_warnings(record=True) as caught:
     check("token alphabet", len(token) == 3 and all(ch in B.TOKEN_ALPHABET for ch in token) and not set(token) & set("0O1I5S2Z"))
     check("TOKEN_ALPHABET is the unambiguous 28-glyph set", B.TOKEN_ALPHABET == "ABCDEFGHJKLMNPQRTUVWXY346789"
           and len(set(B.TOKEN_ALPHABET)) == 28, B.TOKEN_ALPHABET)
-    from blendy import _compat as _C
+    from blenduh import _compat as _C
     glyphs = {ch: _C._FONT[ch].ravel() for ch in B.TOKEN_ALPHABET}
     check("every token char has its own 5x7 glyph", all(ch in _C._FONT for ch in B.TOKEN_ALPHABET)
           and all(g.shape == (35,) and g.any() for g in glyphs.values()))
@@ -378,7 +378,7 @@ with warnings.catch_warnings(record=True) as caught:
     rgb3 = rng.integers(0, 256, size=(9, 7, 3), dtype=np.uint8)
     back3 = B.load_image_rgba_u8(B.save_rgba_u8_png(rgb3, os.path.join(OUT, "rgb3.png")))
     check("PNG RGB input -> opaque RGBA", np.array_equal(back3[..., :3], rgb3) and (back3[..., 3] == 255).all())
-    check("no temp images left", not any(i.name.startswith("_blendy_tmp") for i in bpy.data.images)
+    check("no temp images left", not any(i.name.startswith("_blenduh_tmp") for i in bpy.data.images)
           and not any(i.filepath and OUT in bpy.path.abspath(i.filepath) for i in bpy.data.images))
 
     flat = np.full((100, 200, 4), 128, np.uint8)
@@ -406,7 +406,7 @@ with warnings.catch_warnings(record=True) as caught:
     check("compose_review_sheet saved", sheet.shape[2] == 4 and np.array_equal(B.load_image_rgba_u8(spath), sheet),
           f"{sheet.shape[1]}x{sheet.shape[0]}")
     grid = B.compose_grid(tiles + [None], cols=2, labels=["CYCLES", "CLAY", "EEVEE", "EMPTY"], token=token,
-                          header="BLENDY COMPOSE_GRID TEST")
+                          header="BLENDUH COMPOSE_GRID TEST")
     gpath = B.save_rgba_u8_png(grid, os.path.join(OUT, "grid.png"))
     check("compose_grid saved", grid.shape[1] == 2 * 640 + 3 * 4 and grid.shape[0] > 2 * 360 + 3 * 4
           and np.array_equal(B.load_image_rgba_u8(gpath), grid), f"{grid.shape[1]}x{grid.shape[0]}")

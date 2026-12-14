@@ -1,7 +1,7 @@
 """evals/imgio.py -- tiny, dependency-free image helpers for the frozen eval harness.
 
 stdlib + numpy only (``bpy`` is used opportunistically for fast PNG decoding when this
-module runs inside Blender). Never imports blendy.
+module runs inside Blender). Never imports blenduh.
 
 * ``read_png(path)``  -> float32 (H, W, 4) in [0, 1], top row first, *encoded* values
   (no colour-space conversion: an 8-bit 128 reads as 128/255).

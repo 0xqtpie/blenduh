@@ -35,7 +35,7 @@ rig = B.make_armature_chain("Arm", [(0, 0, 0.2), (0, 0, 0.75), (0, 0, 1.2)],
                             bone_names=["upper", "fore"], ik_target=True, pole_target=True)
 rig2 = B.make_armature_chain("Lamp", joints, ik_target=(0.3, 0.1, 0.6), hinge_axis=(1, 0, 0))
 ctrl = rig.pose.bones["CTRL_ik_Arm"]                 # key this bone to drive the arm
-print(rig["blendy_chain"], rig.get("blendy_pole_angle"))
+print(rig["blenduh_chain"], rig.get("blenduh_pole_angle"))
 ```
 
 - **Pre-bend:** IK cannot bend a perfectly straight chain (the tip stayed put). Collinear joints get a 1.5%-of-length rest bend toward the pole or perpendicular to `hinge_axis`.
@@ -87,7 +87,7 @@ fc = cb.fcurves.ensure("location", index=2, group_name="Object Transforms")
 
 ## 4. The principles as numbers (24 fps; scale frames by fps/24)
 
-| Principle | Number | blendy move |
+| Principle | Number | blenduh move |
 |---|---|---|
 | Anticipation | 3–6 f, pull back 10–25% of the travel | `key_with_overshoot(anticipation_pct=0.10–0.25, anticipation_frames=3–6)` |
 | Overshoot | 5–15% (heavy product 5–8%, snappy 10–15%; damping ζ 0.6 ≈ 9.5%) | `overshoot_pct=0.05–0.15` |

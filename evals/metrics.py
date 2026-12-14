@@ -1,4 +1,4 @@
-"""evals/metrics.py -- frozen, blendy-independent objective scorer (40 points) for the A/B evals.
+"""evals/metrics.py -- frozen, blenduh-independent objective scorer (40 points) for the A/B evals.
 
 Run once per run directory (headless Blender 5.3.1):
 
@@ -7,9 +7,9 @@ Run once per run directory (headless Blender 5.3.1):
       --challenge c1_pocket_synth --dir <run_dir> --out <score_json>
 
 INTEGRITY
-* Never imports ``blendy`` (or anything under ``skills/``): only ``bpy``, ``mathutils``, ``numpy``,
+* Never imports ``blenduh`` (or legacy ``blendy``, or anything under ``skills/``): only ``bpy``, ``mathutils``, ``numpy``,
   the stdlib and the sibling ``evals/imgio.py``. ``scene.blend`` is opened with scripts disabled, and
-  the result records ``blendy_imported`` (must be false). Hero selection, geometry, material and
+  the result records ``blenduh_imported`` (must be false). Hero selection, geometry, material and
   image analysis are all re-implemented here, so both arms are scored by the same neutral code.
 * Deliverable gate: ``final.png`` present, decodable, non-blank, exact contract resolution;
   ``scene.blend`` loads with an active camera; c4 also needs ``animation.mp4`` > 10 KB.
@@ -1843,9 +1843,10 @@ def main():
         sc.result.update(status="scorer_error", total=0.0, universal_points=0.0, challenge_points=0.0)
         sc.result["errors"].append(f"fatal: {type(e).__name__}: {e}")
         sc.result["traceback"] = traceback.format_exc()[-3000:]
-    sc.result["blendy_imported"] = any(m == "blendy" or m.startswith("blendy.") for m in sys.modules)
-    if sc.result["blendy_imported"]:
-        sc.result["errors"].append("INTEGRITY: blendy was imported during scoring")
+    sc.result["blenduh_imported"] = any(m == pkg or m.startswith(pkg + ".")
+                                        for m in sys.modules for pkg in ("blenduh", "blendy"))
+    if sc.result["blenduh_imported"]:
+        sc.result["errors"].append("INTEGRITY: blenduh (or legacy blendy) was imported during scoring")
     shutil.rmtree(sc.tmp, ignore_errors=True)
     write_json(out, sc.result)
     r = sc.result

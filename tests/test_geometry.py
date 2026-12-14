@@ -1,11 +1,11 @@
-"""Live Blender 5.3.1 verification for blendy.geometry (Tool 1).
+"""Live Blender 5.3.1 verification for blenduh.geometry (Tool 1).
 
 Run:
   /Applications/Blender.app/Contents/MacOS/blender --background --factory-startup \
       --python-exit-code 3 --python tests/test_geometry.py -- [out_dir]
 
 Every DeprecationWarning is promoted to an error and any other warning fails the run.
-Exits non-zero (3) on the first failed check. Set BLENDY_NO_RENDER=1 to skip the final
+Exits non-zero (3) on the first failed check. Set BLENDUH_NO_RENDER=1 to skip the final
 Cycles sanity render.
 """
 
@@ -23,7 +23,7 @@ TOOLS = os.path.join(os.path.dirname(HERE), "skills", "blender-production", "too
 sys.path.insert(0, TOOLS)
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blendy_geometry_")
+OUT = os.path.abspath(argv[0]) if argv else tempfile.mkdtemp(prefix="blenduh_geometry_")
 os.makedirs(OUT, exist_ok=True)
 
 import bmesh  # noqa: E402
@@ -142,9 +142,9 @@ def uv_ok(label, obj, k_med, k_p95, area_p95, unit_square=False, strip_u=False):
     m = uv_metrics(obj)
     detail = (f"flip={m['flipped']} deg={m['degenerate']} Kmed={m['K_med']:.3f} Kp95={m['K_p95']:.3f} "
               f"Ap95={m['area_p95']:.3f} u=[{m['umin']:.3f},{m['umax']:.3f}] v=[{m['vmin']:.3f},{m['vmax']:.3f}]")
-    check(f"{label}: 'UVMap' active+render, blendy_uv_authored",
+    check(f"{label}: 'UVMap' active+render, blenduh_uv_authored",
           m["active"] == "UVMap" and m["render"] == ["UVMap"] and len(obj.data.uv_layers) == 1
-          and obj.get("blendy_uv_authored") is True)
+          and obj.get("blenduh_uv_authored") is True)
     check(f"{label}: zero flipped / degenerate UV faces", m["flipped"] == 0 and m["degenerate"] == 0, detail)
     check(f"{label}: UV aspect K median <= {k_med}, p95 <= {k_p95}", m["K_med"] <= k_med and m["K_p95"] <= k_p95, detail)
     check(f"{label}: UV area stretch p95 <= {area_p95}", m["area_p95"] <= area_p95, detail)
@@ -169,7 +169,7 @@ def uv_physical_scale(obj, ring_size=None):
     """
     me = obj.data
     uvl = me.uv_layers.active.data
-    k = float(obj["blendy_params"]["uv_units_per_m"])
+    k = float(obj["blenduh_params"]["uv_units_per_m"])
     su, sv, by_z = [], [], {}
     for p in me.polygons:
         if p.loop_total != 4 or (ring_size is None and abs(p.normal.z) >= 0.8):
@@ -184,7 +184,7 @@ def uv_physical_scale(obj, ring_size=None):
             r = (uvl[l1].uv - uvl[l0].uv).length / k / d3
             ra, rb = a.xy.length, b.xy.length
             if ring_size is not None:
-                if ia >= ring_size * obj["blendy_params"]["rings"] or ib >= ring_size * obj["blendy_params"]["rings"]:
+                if ia >= ring_size * obj["blenduh_params"]["rings"] or ib >= ring_size * obj["blenduh_params"]["rings"]:
                     continue  # cap interior vertices
                 if ia // ring_size == ib // ring_size:
                     su.append(r)
@@ -201,7 +201,7 @@ def uv_physical_scale(obj, ring_size=None):
 
 def scale_ok(label, obj, ring_tol, merid_tol, n_bands_min=1, ring_size=None):
     su, sv, by_z = uv_physical_scale(obj, ring_size)
-    bands = obj["blendy_params"]["uv_bands"]
+    bands = obj["blenduh_params"]["uv_bands"]
     ring_med = np.array([np.median(v) for v in by_z.values()])
     steps = np.abs(np.diff(np.log(ring_med[np.argsort(list(by_z))]))) if len(ring_med) > 1 else np.zeros(1)
     detail = (f"bands={bands} ring du/C in [{su.min():.3f},{su.max():.3f}] merid dv/s in "
@@ -223,8 +223,8 @@ with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
     warnings.simplefilter("error", DeprecationWarning)
 
-    import blendy as B
-    from blendy import geometry as G
+    import blenduh as B
+    from blenduh import geometry as G
 
     print("== 0. API surface")
     for verb in G.__all__:
@@ -291,7 +291,7 @@ with warnings.catch_warnings(record=True) as caught:
     check("diamond knurl grooves ~knurl_depth deep, ridges at full radius",
           abs(rho.max() - 0.02) < 1e-6 and abs((rho.max() - rho.min()) - 0.0006) < 1.5e-4,
           f"rho {rho.min():.5f}..{rho.max():.5f}")
-    check("knurl segments rounded to 4*knurl", knob["blendy_params"]["segments"] == 144)
+    check("knurl segments rounded to 4*knurl", knob["blenduh_params"]["segments"] == 144)
     uv_ok("knurled cylinder", knob, 1.1, 1.4, 1.5)
     sk = B.chamfered_cylinder("KnobStraight", radius=0.02, depth=0.02, knurl=24, knurl_style="STRAIGHT",
                               origin="center")
@@ -351,7 +351,7 @@ with warnings.catch_warnings(record=True) as caught:
     fan = B.lathe("FanBall", sphere_prof, segments=30)
     t = topo(fan)
     check("segments % 4 != 0 -> single welded pole vertex (closed, no stacking)",
-          t["closed"] and t["volume"] > 0 and t["verts"] == fan["blendy_params"]["rings"] * 30 + 2, str(t))
+          t["closed"] and t["volume"] > 0 and t["verts"] == fan["blenduh_params"]["rings"] * 30 + 2, str(t))
     rev = B.lathe("Reversed", [(0.035, 0.16), (0.03, 0.12), (0.05, 0.05), (0.04, 0.0), (0.0, 0.0)])
     t = topo(rev)
     check("profile listed top->bottom still gets outward normals", t["inconsistent"] == 0)
@@ -429,12 +429,12 @@ with warnings.catch_warnings(record=True) as caught:
     co = np.array([v.co[:] for v in handle.data.vertices])
     d_start = np.linalg.norm(co - np.array(handle_pts[0]), axis=1).min()
     check("pipe ends reach the path endpoints (rounded cap)", d_start < 0.004, f"{d_start:.4f}")
-    L = handle["blendy_params"]["length"]
+    L = handle["blenduh_params"]["length"]
     vt = math.pi * 0.007 ** 2 * L
     check("pipe volume ~ pi r^2 L", 0.85 * vt < t["volume"] < 1.05 * vt, f"{t['volume']:.3e} vs {vt:.3e}")
     # twist: Bishop frames keep consecutive rings' vertex 0 aligned (small rotation per ring)
     M = 24
-    rings_co = co[: (len(co) // M) * M].reshape(-1, M, 3)[:handle["blendy_params"]["rings"]]
+    rings_co = co[: (len(co) // M) * M].reshape(-1, M, 3)[:handle["blenduh_params"]["rings"]]
     cen = rings_co.mean(axis=1)
     radial = rings_co[:, 0] - cen
     radial /= np.linalg.norm(radial, axis=1, keepdims=True)
@@ -450,7 +450,7 @@ with warnings.catch_warnings(record=True) as caught:
 
     # ------------------------------------------------------------------ emboss_text
     print("== 7. emboss_text")
-    label = B.emboss_text("Label", "BLENDY 5.3", size=0.012, extrude=0.0006, bevel=0.0001)
+    label = B.emboss_text("Label", "BLENDUH 5.3", size=0.012, extrude=0.0006, bevel=0.0001)
     t = topo(label)
     lo, hi = bounds(label)
     check("text mesh welded: closed manifold, outward", t["closed"] and t["inconsistent"] == 0 and t["volume"] > 0, str(t))
@@ -459,7 +459,7 @@ with warnings.catch_warnings(record=True) as caught:
     mt = uv_metrics(label)
     check("text has 'UVMap', zero flipped UVs, packed", mt["flipped"] == 0 and mt["active"] == "UVMap"
           and mt["umin"] >= -1e-6 and mt["umax"] <= 1 + 1e-6, str(mt["flipped"]))
-    check("text rerun idempotent", B.emboss_text("Label", "BLENDY 5.3").name == "Label"
+    check("text rerun idempotent", B.emboss_text("Label", "BLENDUH 5.3").name == "Label"
           and "Label.001" not in bpy.data.objects and "Label_text" not in bpy.data.curves)
     font = B.emboss_text("LabelFont", "ABC", to_mesh=False)
     check("to_mesh=False keeps a FONT object", font.type == "FONT")
@@ -479,7 +479,7 @@ with warnings.catch_warnings(record=True) as caught:
     B.add_edge_bevel_and_weighted_normals(rc, width=0.004, segments=3)
     types = [m.type for m in rc.modifiers]
     check("bevel stack idempotent & ordered (BEVEL -> WEIGHTED_NORMAL)", types == ["BEVEL", "WEIGHTED_NORMAL"], str(types))
-    bev = rc.modifiers["BlendyBevel"]
+    bev = rc.modifiers["BlenduhBevel"]
     check("bevel settings (arc miter, FSTR_AFFECTED, angle 30)", bev.miter_outer == "MITER_ARC"
           and bev.face_strength_mode == "FSTR_AFFECTED" and abs(math.degrees(bev.angle_limit) - 30) < 1e-4)
     check("scale applied before bevel", tuple(rc.scale) == (1.0, 1.0, 1.0) and abs(bounds(rc)[1].y - bounds(rc)[0].y - 0.2) < 1e-6)
@@ -619,7 +619,7 @@ with warnings.catch_warnings(record=True) as caught:
     hole = math.pi * 0.04 ** 2 * 0.1
     check("boolean removed ~ the cylinder volume", abs((v0 - t["volume"]) - hole) / hole < 0.03,
           f"{v0 - t['volume']:.4e} vs {hole:.4e}")
-    check("cutter hidden, tagged, moved to CUTTERS", cutter.hide_render and cutter.get("blendy_role") == "cutter"
+    check("cutter hidden, tagged, moved to CUTTERS", cutter.hide_render and cutter.get("blenduh_role") == "cutter"
           and cutter.users_collection[0].name == "CUTTERS" and cutter not in B.hero_objects())
     check("boolean target keeps its name + UVMap + WN", bb.data.name == "BoolBox" and bb.data.uv_layers.get("UVMap") is not None
           and any(m.type == "WEIGHTED_NORMAL" for m in bb.modifiers) and not any(m.type == "BOOLEAN" for m in bb.modifiers))
@@ -801,8 +801,8 @@ with warnings.catch_warnings(record=True) as caught:
     opn.location = (7, 0, 0)
     v = B.audit_geometry([opn])
     check("open zero-thickness shell -> GEO_NON_MANIFOLD", "GEO_NON_MANIFOLD" in codes(v), str(codes(v)))
-    opn["blendy_open_shell"] = True
-    check("blendy_open_shell downgrades to warning", "GEO_NON_MANIFOLD" in codes(B.audit_geometry([opn]), "warns"))
+    opn["blenduh_open_shell"] = True
+    check("blenduh_open_shell downgrades to warning", "GEO_NON_MANIFOLD" in codes(B.audit_geometry([opn]), "warns"))
     bpy.ops.mesh.primitive_cylinder_add(radius=0.05, depth=0.1, location=(8, 0, 0.05))
     prim = bpy.context.active_object
     v = B.audit_geometry([prim])
@@ -812,11 +812,11 @@ with warnings.catch_warnings(record=True) as caught:
     check("sunk below ground -> GEO_BELOW_GROUND", "GEO_BELOW_GROUND" in codes(B.audit_geometry([sunk])))
     hanging = B.rounded_box("Lamp", size=(0.1, 0.1, 0.1), edge_bevel=0.004)
     hanging.location = (10, 0, 1.0)
-    hanging["blendy_allow_float"] = True
-    check("blendy_allow_float opt-out", B.audit_geometry([hanging])["ok"])
+    hanging["blenduh_allow_float"] = True
+    check("blenduh_allow_float opt-out", B.audit_geometry([hanging])["ok"])
 
     # ------------------------------------------------------------------ sanity render of the clean still-life
-    if os.environ.get("BLENDY_NO_RENDER") != "1":
+    if os.environ.get("BLENDUH_NO_RENDER") != "1":
         print("== 15. sanity render")
         for nm in [o.name for o in bpy.data.objects if o.name not in
                    ("TableTop", "Pitcher", "PitcherHandle", "Knob", "Tag")]:
