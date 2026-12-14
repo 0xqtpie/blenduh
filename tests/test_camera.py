@@ -669,6 +669,224 @@ with warnings.catch_warnings(record=True) as caught:
           sc.render.image_settings.media_type == "IMAGE" and sc.render.image_settings.file_format == "PNG"
           and (sc.frame_start, sc.frame_end) == f_range)
 
+    # ------------------------------------------------------------------ v3.0
+    print("== 16. v3.0: IMG_HERO_SMALL (synthetic masks) + frame(fill=)")
+    H2, W2 = 180, 320
+    yy2, xx2 = np.mgrid[0:H2, 0:W2]
+
+    def disc_mask(diam_frac_h, cx=160.0, cy=90.0):
+        rr_ = diam_frac_h * H2 / 2.0
+        return (((xx2 - cx) ** 2 + (yy2 - cy) ** 2) <= rr_ * rr_).astype(np.float32)
+
+    def all_codes(v):
+        return {i["code"] for i in v["fails"]} | {i["code"] for i in v["warns"]}
+
+    simg = os.path.join(OUT, "synth_good.png")
+    v_tiny = B.analyze_render_image(simg, hero_mask=disc_mask(0.26), hero_max_dim=0.3)
+    st_ = v_tiny["stats"]
+    hs_fail = next((f for f in v_tiny["fails"] if f["code"] == "IMG_HERO_SMALL"), None)
+    check("tiny studio hero (26% h) -> IMG_HERO_SMALL FAIL with the literal fix",
+          hs_fail is not None and hs_fail["fix"] == "hero fills only 26%h/15%w -> tighten "
+          "B.frame(cam, B.hero(), fill=0.68) or increase lens_mm",
+          hs_fail["fix"] if hs_fail else str(all_codes(v_tiny)))
+    check("hero_frac / hero_height_frac / hero_width_frac stats",
+          abs(st_["hero_height_frac"] - 0.2611) < 0.01 and abs(st_["hero_width_frac"] - 0.1469) < 0.01
+          and 0.025 < st_["hero_frac"] < 0.035 and st_["hero_max_dim_m"] == 0.3, str(st_))
+    check("IMG_HERO_SMALL replaces (does not duplicate) the soft IMG_HERO_TOO_SMALL band",
+          "IMG_HERO_TOO_SMALL" not in all_codes(v_tiny))
+    v_warn = B.analyze_render_image(simg, hero_mask=disc_mask(0.34))
+    check("34% h hero -> IMG_HERO_SMALL WARN (not FAIL)",
+          "IMG_HERO_SMALL" in {w["code"] for w in v_warn["warns"]}
+          and "IMG_HERO_SMALL" not in {f["code"] for f in v_warn["fails"]}, str(all_codes(v_warn)))
+    v_ok = B.analyze_render_image(simg, hero_mask=disc_mask(0.46), hero_max_dim=0.3)
+    check("properly framed small studio hero (46% h) -> no IMG_HERO_SMALL", "IMG_HERO_SMALL" not in all_codes(v_ok))
+    bar = ((xx2 > 80) & (xx2 < 240) & (yy2 > 84) & (yy2 < 96)).astype(np.float32)
+    v_bar = B.analyze_render_image(simg, hero_mask=bar, hero_max_dim=0.5)
+    check("long thin hero spanning 50% w -> no IMG_HERO_SMALL", "IMG_HERO_SMALL" not in all_codes(v_bar))
+    v_arch = B.analyze_render_image(simg, hero_mask=disc_mask(0.26), hero_max_dim=12.0)
+    check("architecture-scale hero (12 m) exempt; legacy IMG_HERO_TOO_SMALL warn kept",
+          "IMG_HERO_SMALL" not in all_codes(v_arch)
+          and "IMG_HERO_TOO_SMALL" in {w["code"] for w in v_arch["warns"]}, str(all_codes(v_arch)))
+    v_edge = B.analyze_render_image(simg, hero_mask=disc_mask(0.26, cx=8.0), allow_edge_touch=True)
+    check("edge-touching hero (environment framing) exempt", "IMG_HERO_SMALL" not in all_codes(v_edge))
+    check("frame(fill=) alias of fill_ratio", "fill" in inspect.signature(B.frame).parameters
+          and inspect.signature(B.frame).parameters["fill_ratio"].default == 0.72)
+
+    print("== 17. v3.0: live IMG_HERO_SMALL (tiny sphere vs framed hero vs architecture)")
+    B.new_scene(engine="CYCLES", seed=7)
+    sc = bpy.context.scene
+    set_res(1920, 1080)
+
+    def uv_sphere(r, z0=0.0):
+        def build(bm):
+            bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=24, radius=r)
+            for v in bm.verts:
+                v.co.z += z0 + r
+        return build
+
+    orb = mesh_obj("Obsidian", uv_sphere(0.12), "HERO")
+    for p_ in orb.data.polygons:
+        p_.use_smooth = True
+    orb.data.materials.append(material("ObsidianMat", "#5b4b6e", 0.2))
+    ground = mesh_obj("Ground", box(30.0, 30.0, 0.0001, z0=-0.0001), "SET")
+    ground["blenduh_role"] = "backdrop"
+    ground.data.materials.append(material("GroundMat", "#55575c", 0.8))
+    area_light("Key", (0.9, -0.9, 1.0), (0, 0, 0.1), 60.0, 0.8)
+    area_light("Fill", (-1.0, -0.6, 0.5), (0, 0, 0.1), 15.0, 1.2)
+    cam = B.camera()
+    fr_small = B.frame(cam, fill_ratio=0.26)
+    r_small = B.render(os.path.join(OUT, "v3_orb_small.png"), quality="draft", resolution=(480, 270), samples=8)
+    a_small = r_small["analysis"]
+    check("live: obsidian orb at 26% frame -> IMG_HERO_SMALL FAIL",
+          "IMG_HERO_SMALL" in {f["code"] for f in a_small["fails"]}
+          and abs(a_small["stats"]["hero_max_dim_m"] - 0.24) < 0.01,
+          f"h={a_small['stats']['hero_height_frac']} w={a_small['stats']['hero_width_frac']} "
+          f"frac={a_small['stats']['hero_frac']} codes={all_codes(a_small)}")
+    fr_ok = B.frame(cam, B.hero(), fill=0.68)  # the literal fix
+    r_ok = B.render(os.path.join(OUT, "v3_orb_framed.png"), quality="draft", resolution=(480, 270), samples=8)
+    check("live: applying the fix (fill=0.68) clears IMG_HERO_SMALL",
+          abs(fr_ok["fill_y"] - 0.68) < 0.01 and "IMG_HERO_SMALL" not in all_codes(r_ok["analysis"])
+          and "IMG_HERO_TOO_SMALL" not in all_codes(r_ok["analysis"]),
+          f"fill_y={fr_ok['fill_y']:.3f} h={r_ok['analysis']['stats']['hero_height_frac']}")
+    bpy.data.objects.remove(orb, do_unlink=True)
+    bld = mesh_obj("Building", box(12.0, 8.0, 6.0), "HERO")
+    bld.data.materials.append(material("Concrete", "#9a958c", 0.7))
+    B.frame(cam, fill_ratio=0.30, elevation_deg=12.0)
+    r_arch = B.render(os.path.join(OUT, "v3_building.png"), quality="draft", resolution=(480, 270), samples=8)
+    check("live: 12 m building exterior framed at 30% -> no IMG_HERO_SMALL false positive",
+          "IMG_HERO_SMALL" not in all_codes(r_arch["analysis"])
+          and r_arch["analysis"]["stats"]["hero_max_dim_m"] >= 12.0 - 1e-3,
+          f"{all_codes(r_arch['analysis'])} span={r_arch['analysis']['stats']['hero_bbox_fill']}")
+    bpy.data.objects.remove(bld, do_unlink=True)
+
+    print("== 18. v3.0: decal-aware DETAIL 100% crop + asymmetric draft review sheet")
+    panel = mesh_obj("Panel", box(0.40, 0.28, 0.03), "HERO")
+    panel.data.materials.append(material("PanelMat", "#24272d", 0.4))
+    pknob = mesh_obj("PanelKnob", cylinder(0.04, 0.05, z0=0.03), "HERO")
+    pknob.location = (0.10, -0.02, 0.0)
+    pknob.data.materials.append(material("PKnobMat", "#c9c9c9", 0.3))
+    legend = (B.decal_canvas(640, 240, bg=None)
+              .text(0.5, 0.42, "CUTOFF", scale=9, align="center", valign="middle", color="#f2f3f5")
+              .rect(0.1, 0.8, 0.8, 0.06, fill="#ff6a1a"))
+    REG = (-0.195, -0.075, 0.06, 0.13)  # back-left (upper-left on screen) corner of the panel
+    B.apply_decal(panel, legend, region=REG)
+    under = mesh_obj("UnderTag", box(0.05, 0.05, 0.01), "SET")
+    under.location = (0.6, 0.6, 0.0)
+    under.data.materials.append(material("UnderMat", "#444444", 0.5))
+    B.apply_decal(under, legend, side="-Z")
+    cam = B.camera()
+    B.frame(cam, [panel, pknob])
+    regs = json.loads(panel["blenduh_decal_regions"])
+    mw = np.array(panel.matrix_world)
+    ink_w = np.asarray(regs[0]["ink_corners"]) @ mw[:3, :3].T + mw[:3, 3]
+    q_ = ndc(cam, [Vector(p) for p in ink_w])
+    ink_ctr = ((q_[:, 0].min() + q_[:, 0].max()) / 2, (q_[:, 1].min() + q_[:, 1].max()) / 2)
+    check("decal sits off-centre (upper-left) in the hero frame", ink_ctr[0] < 0.45 and ink_ctr[1] > 0.6,
+          f"ndc centre {ink_ctr[0]:.3f},{ink_ctr[1]:.3f}")
+    check("facing-away (-Z) decal is never a DETAIL candidate",
+          CAM._decal_candidates(sc, cam, [under]) == [] and len(CAM._decal_candidates(sc, cam, [panel])) == 1)
+    tp_, tname_ = CAM._explicit_detail_points((0.1, -0.02, 0.08), CAM._collect_points([panel, pknob]))
+    check("detail_target=(x, y, z) -> a small box around the point",
+          tname_ == "point" and tp_.shape == (8, 3) and np.allclose(tp_.mean(axis=0), (0.1, -0.02, 0.08))
+          and CAM._ndc_box(sc, cam, tp_) is not None)
+
+    rdir3 = os.path.join(OUT, "v3_review_decal")
+    buf = io.StringIO()
+    t = time.time()
+    with contextlib.redirect_stdout(buf):
+        B.review(rdir3, quality="draft")
+    tr3 = time.time() - t
+    with open(os.path.join(rdir3, "report.json"), encoding="utf-8") as fh:
+        rep3 = json.load(fh)
+    dt3 = rep3["detail_target"]
+    check("review(): DETAIL auto-targets the decal", dt3["kind"] == "decal" and dt3["object"] == "Panel"
+          and dt3["decal"] == "Panel_Decal" and dt3["face"] == "+Z"
+          and rep3["panel_framing"]["detail"]["mode"] == "crop",
+          json.dumps({k: v for k, v in dt3.items() if k != "candidates"}))
+    hc = dt3["hero_ndc_center"]
+    check("DETAIL crop centred on the decal ink in the hero frame, zoomed >= 2.5x",
+          abs(hc[0] - ink_ctr[0]) < 0.01 and abs(hc[1] - ink_ctr[1]) < 0.01 and dt3["zoom"] >= 2.5,
+          f"crop {hc[0]:.3f},{hc[1]:.3f} vs ink {ink_ctr[0]:.3f},{ink_ctr[1]:.3f} zoom {dt3['zoom']:.2f}")
+    hero3 = C.load_image_rgba_u8(os.path.join(rdir3, "hero.png"))
+    det3 = C.load_image_rgba_u8(os.path.join(rdir3, "detail.png"))
+    Hh, Hw = hero3.shape[:2]
+    z3 = dt3["zoom"]
+    cw, ch = int(round(Hw / z3)), int(round(Hh / z3))
+    x0 = int(round((hc[0] - 0.5 / z3) * Hw))
+    y0 = int(round((1.0 - hc[1] - 0.5 / z3) * Hh))
+    hero_win = hero3[y0:y0 + ch, x0:x0 + cw, :3].astype(np.float64)
+    det_small = C.resize_rgba_u8(det3, cw, ch)[..., :3].astype(np.float64)
+    crop_err = float(np.abs(hero_win - det_small).mean())
+    check("DETAIL is an exact zoomed crop of HERO (same viewpoint: same glare / occluders)",
+          det3.shape[:2] == hero3.shape[:2] and crop_err < 6.0, f"mean |diff| {crop_err:.2f}/255 window {cw}x{ch}")
+    def orange(im):  # the legend's #ff6a1a underline ink
+        f_ = im[..., :3].astype(np.float64) / 255.0
+        return (f_[..., 0] > 0.5) & (f_[..., 0] - f_[..., 1] > 0.2) & (f_[..., 0] - f_[..., 2] > 0.3)
+    o_det, o_hero = orange(det3), orange(hero3)
+    iy, ix = np.nonzero(o_det)
+    check("DETAIL zooms onto the legend: its ink is magnified ~zoom^2 and centred",
+          o_det.mean() > 0.01 and o_det.mean() > 10 * o_hero.mean()
+          and abs(ix.mean() / Hw - 0.5) < 0.25 and abs(iy.mean() / Hh - 0.5) < 0.25,
+          f"orange ink {100 * o_det.mean():.2f}% vs hero {100 * o_hero.mean():.3f}% "
+          f"centroid {ix.mean() / Hw:.2f},{iy.mean() / Hh:.2f}" if iy.size else "no ink")
+    check("framed studio hero in live review: no IMG_HERO_SMALL false positive",
+          "IMG_HERO_SMALL" not in all_codes(rep3["verdict"]))
+
+    pr = rep3["panel_render"]
+    check("asymmetric draft: HERO + DETAIL full tier (640x360, 24 spp)",
+          pr["hero"] == {"resolution": [640, 360], "samples": 24, "denoise": True}
+          and pr["detail"] == {"resolution": [640, 360], "samples": 24, "denoise": True}, json.dumps(pr))
+    check("asymmetric draft: CLAY + OVERVIEW at 50% res, no denoiser, same total sample budget",
+          rep3["draft_fast_panels"] == ["clay", "overview"]
+          and pr["clay"] == {"resolution": [320, 180], "samples": 96, "denoise": False}
+          and pr["overview"] == {"resolution": [320, 180], "samples": 96, "denoise": False}
+          and sc.cycles.use_denoising is True
+          and C.load_image_rgba_u8(os.path.join(rdir3, "clay.png")).shape[:2] == (180, 320))
+    check("scene resolution restored to the hero tier after review",
+          (sc.render.resolution_x, sc.render.resolution_y) == (640, 360))
+    sheet3 = C.load_image_rgba_u8(rep3["sheet_path"])
+    check("draft sheet: valid dims, recorded, hero-height layout",
+          tuple(rep3["sheet_size"]) == (sheet3.shape[1], sheet3.shape[0])
+          and sheet3.shape[1] == 4 + 640 + 4 + 208 + 4 and sheet3.shape[0] > 368, f"{sheet3.shape}")
+    g = C._GUTTER
+    check("no double-AgX: sheet HERO quadrant == hero.png bytes",
+          np.array_equal(sheet3[g + 180:g + 360, g:g + 640], hero3[180:360]))
+    clay_up = C.resize_rgba_u8(C.load_image_rgba_u8(os.path.join(rdir3, "clay.png")), 640, 360)
+    want_clay = C.fit_rgba_u8(clay_up, 208, 117)
+    xs3 = g + 640 + g
+    check("CLAY quadrant == upscaled clay.png fitted (no re-transform, no sizing drift)",
+          np.array_equal(sheet3[g + 40:g + 117, xs3:xs3 + 208], want_clay[40:117]))
+    burned3 = None
+    for s_ in range(2, 10):
+        cp = sheet3.copy()
+        C._draw_token(cp, rep3["token"], s_)
+        if np.array_equal(cp, sheet3):
+            cp2 = sheet3.copy()
+            C._draw_token(cp2, next(t_ for t_ in ("ZZZ", "XYW", "AAA") if t_ != rep3["token"]), s_)
+            if not np.array_equal(cp2, sheet3):
+                burned3 = s_
+                break
+    check("unambiguous 3-char token burned into the draft sheet",
+          len(rep3["token"]) == 3 and all(c in C.TOKEN_ALPHABET for c in rep3["token"]) and burned3 is not None)
+    rt = rep3["render_times_s"]
+    print(f"    draft review {tr3:.1f}s  render times {rt}")
+
+    rdir4 = os.path.join(OUT, "v3_review_knob")
+    with contextlib.redirect_stdout(io.StringIO()):
+        B.review(rdir4, quality="draft", detail_target=pknob)
+    with open(os.path.join(rdir4, "report.json"), encoding="utf-8") as fh:
+        rep4 = json.load(fh)
+    pk = CAM._collect_points([pknob])
+    q4 = ndc(cam, [Vector(p) for p in pk])
+    k_ctr = ((q4[:, 0].min() + q4[:, 0].max()) / 2, (q4[:, 1].min() + q4[:, 1].max()) / 2)
+    check("detail_target=obj override beats the decal", rep4["detail_target"]["kind"] == "explicit"
+          and rep4["detail_target"]["target"] == "PanelKnob"
+          and abs(rep4["detail_target"]["hero_ndc_center"][0] - k_ctr[0]) < 0.01
+          and abs(rep4["detail_target"]["hero_ndc_center"][1] - k_ctr[1]) < 0.01,
+          json.dumps(rep4["detail_target"].get("hero_ndc_center")))
+    check("review() signature: detail_target=None",
+          inspect.signature(B.review).parameters["detail_target"].default is None)
+
 other = [w for w in caught if not issubclass(w.category, DeprecationWarning)]
 for w in other:
     print(f"  NOTE warning: {w.category.__name__}: {w.message}")
