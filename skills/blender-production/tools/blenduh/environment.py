@@ -2,19 +2,20 @@
 
 Set dressing that keeps architectural / product shots from sitting on a stark flat horizon:
 
-* ``pine_tree``      one organic, asymmetric evergreen: curved tapered bark trunk with root
-                     flare, irregular drooping whorled branches from ~25 % height to a leaning
-                     leader, ragged multi-scale needle tufts (displaced bough blobs + crossed
-                     needle-sprig fringe) so the silhouette shows real boughs and sky gaps.
-                     Two materials: rough dark bark + deep matte needles. Origin at z = 0.
+* ``pine_tree``      one lacy, photographic conifer: slender curved bark trunk tapering into a
+                     pointed leader, bare lower 18-25 %, then 8-14 separated whorls of drooping
+                     boughs clad in toothed, see-through needle sprays, so twilight sky filters
+                     between tiers and sprays (~1.5-4.5 k tris). Two materials: rough dark
+                     bark + deep matte needles. Origin at z = 0.
 * ``tree_line``      a staggered, multi-depth arc of varied pines behind a set.
 * ``terrain_patch``  rolling ground that is exactly flat (z = 0) inside ``flat_radius``.
 * ``scatter``        Geometry Nodes Poisson-disk scatter (slope + proximity masks, random yaw /
                      scale, optional realize) with the source assets hidden in an excluded
                      helper collection.
 * ``mist_volume``    a BOUNDED mist / smoke domain (never a World volume): exponential height
-                     falloff, 3D noise wisps, soft box edges, optional clear ``exclude_box`` and a
-                     heat-lit emission mode. Tagged ``obj["blenduh_volume"] = True``.
+                     falloff, 3D noise wisps, a smooth ellipsoidal edge mask that reaches 0 before
+                     every wall (no box edges), optional clear ``exclude_box`` and a heat-lit
+                     emission mode. Tagged ``obj["blenduh_volume"] = True``.
 
 Conventions: metres, Z-up, deterministic for a given ``seed``; every builder is idempotent by
 name (reruns replace their own datablocks and never leave ``.001`` copies). Geometry is built
@@ -112,6 +113,37 @@ class _MeshBuf:
             self.smooth.append(np.full(nf, bool(smooth)))
         return off
 
+    def add_polys(self, co, polys, mat: int = 0, smooth: bool = True, absolute: bool = False) -> int:
+        """Add ``co`` plus several uniform-size face arrays (e.g. quads AND tris) in one chunk.
+
+        Indices are local to ``co`` unless ``absolute`` (then they already index the buffer).
+        Returns the vertex offset of ``co``."""
+        co = np.asarray(co, dtype=np.float64).reshape(-1, 3)
+        off = self.nv
+        if len(co):
+            self.co.append(co)
+            self.nv += len(co)
+        shift = 0 if absolute else off
+        for f in polys:
+            f = np.asarray(f, dtype=np.int64)
+            if not f.size:
+                continue
+            self.loops.append((f + shift).ravel())
+            self.sizes.append(np.full(len(f), f.shape[1], dtype=np.int64))
+            self.mat.append(np.full(len(f), int(mat), dtype=np.int64))
+            self.smooth.append(np.full(len(f), bool(smooth)))
+        return off
+
+    def merge(self, other: "_MeshBuf") -> None:
+        """Append every chunk of ``other`` (indices re-based)."""
+        off = self.nv
+        self.co += other.co
+        self.loops += [lp + off for lp in other.loops]
+        self.sizes += other.sizes
+        self.mat += other.mat
+        self.smooth += other.smooth
+        self.nv += other.nv
+
     @property
     def vertices(self) -> np.ndarray:
         return np.concatenate(self.co) if self.co else np.zeros((0, 3))
@@ -148,39 +180,6 @@ def _grid_faces(rows: int, cols: int, cyclic: bool = True) -> np.ndarray:
     a = r * cols + c
     b = r * cols + c1
     return np.stack([a, b, b + cols, a + cols], axis=-1).reshape(-1, 4)
-
-
-def _ico_template(level: int):
-    """Unit icosphere (verts, tri faces) subdivided ``level`` times; cached."""
-    cache = _ico_template.__dict__.setdefault("cache", {})
-    if level in cache:
-        return cache[level]
-    t = (1.0 + math.sqrt(5.0)) / 2.0
-    verts = [(-1, t, 0), (1, t, 0), (-1, -t, 0), (1, -t, 0), (0, -1, t), (0, 1, t), (0, -1, -t),
-             (0, 1, -t), (t, 0, -1), (t, 0, 1), (-t, 0, -1), (-t, 0, 1)]
-    verts = [np.array(v, dtype=np.float64) / np.linalg.norm(v) for v in verts]
-    faces = [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4),
-             (11, 10, 2), (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8),
-             (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)]
-    for _ in range(int(level)):
-        mid = {}
-
-        def midpoint(a, b):
-            key = (min(a, b), max(a, b))
-            if key not in mid:
-                m = verts[a] + verts[b]
-                verts.append(m / np.linalg.norm(m))
-                mid[key] = len(verts) - 1
-            return mid[key]
-
-        nf = []
-        for a, b, c in faces:
-            ab, bc, ca = midpoint(a, b), midpoint(b, c), midpoint(c, a)
-            nf += [(a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)]
-        faces = nf
-    out = (np.array(verts), np.array(faces, dtype=np.int64))
-    cache[level] = out
-    return out
 
 
 def _smoothstep(e0, e1, x):
@@ -362,15 +361,16 @@ def _ground_material():
 # ---------------------------------------------------------------------------
 
 PINE_DETAIL_LEVELS = {
-    "low": dict(trunk_sides=7, trunk_rings=12, branch_sides=4, branch_segs=4, whorl_spacing=0.58,
-                per_whorl=(4, 5), interwhorl=0, tuft_spacing=0.42, ico=1, sprigs=5),
-    "medium": dict(trunk_sides=10, trunk_rings=22, branch_sides=5, branch_segs=6, whorl_spacing=0.44,
-                   per_whorl=(4, 6), interwhorl=1, tuft_spacing=0.30, ico=1, sprigs=11),
-    "high": dict(trunk_sides=14, trunk_rings=34, branch_sides=6, branch_segs=8, whorl_spacing=0.34,
-                 per_whorl=(5, 7), interwhorl=2, tuft_spacing=0.22, ico=2, sprigs=16),
+    "low": dict(trunk_sides=6, trunk_rings=10, branch_sides=3, branch_segs=3, per_whorl=(4, 5),
+                teeth=3, spray_spacing=0.33, pendants=1, tri_budget=2300, stubs=1),
+    "medium": dict(trunk_sides=8, trunk_rings=16, branch_sides=3, branch_segs=3, per_whorl=(4, 6),
+                   teeth=5, spray_spacing=0.24, pendants=2, tri_budget=4100, stubs=3),
+    "high": dict(trunk_sides=10, trunk_rings=24, branch_sides=4, branch_segs=6, per_whorl=(5, 7),
+                 teeth=7, spray_spacing=0.17, pendants=3, tri_budget=11000, stubs=4),
 }
 
 _BARK, _NEEDLE = 0, 1
+_Z = np.array([0.0, 0.0, 1.0])
 
 
 class _Spine:
@@ -381,8 +381,8 @@ class _Spine:
         a = rng.uniform(0.0, _TAU)
         self.lean_dir = np.array([math.cos(a), math.sin(a), 0.0])
         self.perp = np.array([-math.sin(a), math.cos(a), 0.0])
-        self.lean = self.h * rng.uniform(0.018, 0.045)
-        self.wob = self.h * rng.uniform(0.008, 0.016)
+        self.lean = self.h * rng.uniform(0.015, 0.04)
+        self.wob = self.h * rng.uniform(0.007, 0.014)
         self.wob_f = rng.uniform(1.1, 2.0)
         self.wob_p = rng.uniform(0.0, _TAU)
 
@@ -403,204 +403,278 @@ def _tube(buf, path, radii, sides, mat, rng=None, noise=None, bark_amp=0.0, cap_
     tang /= np.linalg.norm(tang, axis=1, keepdims=True) + 1e-12
     ang = np.linspace(0.0, _TAU, sides, endpoint=False) + (rng.uniform(0, _TAU) if rng is not None else 0.0)
     cs, sn = np.cos(ang), np.sin(ang)
-    rings = np.empty((n, sides, 3))
-    for i in range(n):
-        if horizontal_rings:
-            u, v = np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])
-        else:
-            t = tang[i]
-            ref = np.array([0.0, 0.0, 1.0]) if abs(t[2]) < 0.95 else np.array([1.0, 0.0, 0.0])
-            u = np.cross(t, ref)
-            u /= np.linalg.norm(u)
-            v = np.cross(t, u)
-        rings[i] = path[i] + radii[i] * (cs[:, None] * u + sn[:, None] * v)
+    if horizontal_rings:
+        u = np.tile([1.0, 0.0, 0.0], (n, 1))
+        v = np.tile([0.0, 1.0, 0.0], (n, 1))
+    else:
+        ref = np.where((np.abs(tang[:, 2]) < 0.95)[:, None], _Z, np.array([1.0, 0.0, 0.0]))
+        u = np.cross(tang, ref)
+        u /= np.linalg.norm(u, axis=1, keepdims=True)
+        v = np.cross(tang, u)
+    r = np.asarray(radii, dtype=np.float64)[:, None, None]
+    rings = path[:, None, :] + r * (cs[None, :, None] * u[:, None, :] + sn[None, :, None] * v[:, None, :])
     if noise is not None and bark_amp > 0.0:
         flat = rings.reshape(-1, 3)
-        stretched = flat * np.array([1.0, 1.0, 0.18])
-        d = noise(stretched, freq=2.2, octaves=3)
+        d = noise(flat * np.array([1.0, 1.0, 0.18]), freq=2.2, octaves=3)
         center = np.repeat(path, sides, axis=0)
         flat[:] = center + (flat - center) * (1.0 + bark_amp * d)[:, None]
     co = rings.reshape(-1, 3)
-    faces = _grid_faces(n, sides, cyclic=True)
-    extra_co, extra_faces = [], []
-    base_idx = n * sides
+    tris = []
     if cap_tip:
         tip = path[-1] + tang[-1] * radii[-1] * 2.5
-        extra_co.append(tip)
+        co = np.vstack([co, tip[None]])
         last = (n - 1) * sides
-        extra_faces += [(last + j, last + (j + 1) % sides, base_idx) for j in range(sides)]
-        base_idx += 1
-    if cap_base:
-        extra_faces.append(tuple(reversed(range(sides))))
-    if extra_co:
-        co = np.vstack([co, np.array(extra_co)])
-    off = buf.add(co, faces, mat=mat, smooth=True)
-    if extra_faces:
-        buf.loops.append(np.fromiter((i + off for f in extra_faces for i in f), dtype=np.int64))
-        buf.sizes.append(np.fromiter((len(f) for f in extra_faces), dtype=np.int64))
-        buf.mat.append(np.full(len(extra_faces), mat, dtype=np.int64))
-        buf.smooth.append(np.ones(len(extra_faces), dtype=bool))
+        j = np.arange(sides)
+        tris.append(np.column_stack([last + j, last + (j + 1) % sides, np.full(sides, n * sides)]))
+    polys = [_grid_faces(n, sides, cyclic=True)] + tris
+    off = buf.add_polys(co, polys, mat=mat, smooth=True)
+    if cap_base:  # n-gon bottom cap, facing down
+        buf.add_polys(np.zeros((0, 3)), [np.arange(sides)[::-1][None] + off], mat=mat, smooth=True,
+                      absolute=True)
     return co
 
 
-def _tuft(buf, center, axis, radii, rng, noise, ico_level, sprigs, droop=0.35, up_bias=0.0):
-    """One ragged needle tuft: displaced flattened bough blob + crossed needle-sprig fringe.
+def _sprays(buf, origins, dirs, lengths, widths, hang, droop, teeth, rng, roll=0.0, side_hint=None):
+    """Batch of toothed needle sprays (vectorised: one numpy pass per bough).
 
-    ``axis`` is the (unit) bough direction; ``radii`` = (along, across, vertical).
+    Each spray is a drooping midrib carrying ``teeth`` saw-tooth needle clumps per side; the
+    notches between teeth reach the midrib, so the spray is feathery and see-through rather
+    than a solid leaf. Teeth splay forward / outward and hang below the midrib (``hang``), so a
+    spray keeps a ragged silhouette from the side too. ``origins`` / ``dirs`` (n,3); ``lengths``
+    / ``widths`` (tooth reach) / ``hang`` / ``droop`` (n,). ``roll`` (scalar or (n,), radians)
+    twists each spray about its midrib; ``side_hint`` (n,3) sets the spray plane for pendant
+    (near-vertical) sprays. Topology: ``teeth + 1`` midrib verts + ``2 * teeth`` tips and
+    ``2 * teeth`` triangles sharing the midrib edges (consistent winding, normals up / out).
     """
-    tv, tf = _ico_template(ico_level)
-    ax = np.asarray(axis, dtype=np.float64)
-    ax = ax / (np.linalg.norm(ax) + 1e-12)
-    side = np.cross(np.array([0.0, 0.0, 1.0]), ax)
-    if np.linalg.norm(side) < 1e-6:
-        side = np.array([1.0, 0.0, 0.0])
-    side /= np.linalg.norm(side)
-    up = np.cross(ax, side)
-    basis = np.stack([ax, side, up])  # rows
-    local = tv * np.asarray(radii, dtype=np.float64)
-    local[:, 2] = np.where(local[:, 2] < 0.0, local[:, 2] * 1.35, local[:, 2])  # hanging underside
-    world = center + local @ basis
-    # Multi-scale raggedness: big lobes + fine clumps, applied radially from the centre.
-    d = 1.0 + 0.30 * noise(world, freq=1.6, octaves=2) + 0.16 * noise(world + 31.7, freq=5.5, octaves=2)
-    world = center + (world - center) * np.clip(d, 0.45, 1.7)[:, None]
-    buf.add(world, tf, mat=_NEEDLE, smooth=True)
-
-    if sprigs <= 0:
+    n, k = len(origins), int(teeth)
+    if n == 0:
         return
-    # Fringe of crossed needle sprigs from random lower / side surface points -> ragged edge.
-    cand = np.flatnonzero(tv[:, 2] < 0.55)
-    pick = rng.choice(cand, size=min(int(sprigs), len(cand)), replace=False)
-    roots = center + (world[pick] - center) * 0.82
-    outward = world[pick] - center
-    outward /= np.linalg.norm(outward, axis=1, keepdims=True) + 1e-12
-    dirs = outward + np.array([0.0, 0.0, -droop + up_bias]) + rng.normal(0.0, 0.3, size=(len(pick), 3))
-    dirs /= np.linalg.norm(dirs, axis=1, keepdims=True) + 1e-12
-    r_mean = float(np.mean(radii[:2]))
-    length = r_mean * rng.uniform(0.45, 1.0, size=len(pick))
-    width = r_mean * rng.uniform(0.12, 0.2, size=len(pick))
-    s1 = np.cross(dirs, np.array([0.0, 0.0, 1.0]))
-    bad = np.linalg.norm(s1, axis=1) < 1e-6
-    s1[bad] = np.array([1.0, 0.0, 0.0])
-    s1 /= np.linalg.norm(s1, axis=1, keepdims=True)
-    s2 = np.cross(dirs, s1)
-    tips = roots + dirs * length[:, None]
-    hw = (width * 0.5)[:, None]
-    co = np.stack([roots - s1 * hw, roots + s1 * hw, tips,
-                   roots - s2 * hw, roots + s2 * hw, tips + dirs * 1e-3], axis=1).reshape(-1, 3)
-    k = np.arange(len(pick))[:, None] * 6
-    faces = np.concatenate([k + np.array([0, 1, 2]), k + np.array([3, 4, 5])], axis=0)
-    buf.add(co, faces, mat=_NEEDLE, smooth=False)
+    d = dirs / (np.linalg.norm(dirs, axis=1, keepdims=True) + 1e-12)
+    side = np.cross(d, _Z) if side_hint is None else np.cross(d, np.cross(side_hint, d))
+    bad = np.linalg.norm(side, axis=1) < 1e-4
+    side[bad] = np.array([1.0, 0.0, 0.0])
+    side /= np.linalg.norm(side, axis=1, keepdims=True)
+    up = np.cross(side, d)
+    up /= np.linalg.norm(up, axis=1, keepdims=True)
+    roll = np.broadcast_to(np.asarray(roll, dtype=np.float64), (n,))
+    side, up = (np.cos(roll)[:, None] * side + np.sin(roll)[:, None] * up,
+                np.cos(roll)[:, None] * up - np.sin(roll)[:, None] * side)
+    L = lengths[:, None]
+    jm = np.linspace(0.0, 1.0, k + 1)[None, :]                           # midrib stations
+    mid = (origins[:, None, :] + d[:, None, :] * (L * jm)[..., None]
+           - _Z * (droop[:, None] * L * jm * jm)[..., None])             # (n, k+1, 3)
+    jt = (np.arange(k)[None, :] + 0.5) / k                               # tooth stations
+    env = 0.5 + 0.5 * np.sin(np.pi * np.clip(0.15 + 0.85 * jt, 0.0, 1.0))  # widest mid-spray
+    base = 0.5 * (mid[:, :-1] + mid[:, 1:])                              # (n, k, 3)
+    tips = []
+    for sgn in (1.0, -1.0):
+        reach = widths[:, None] * env * rng.uniform(0.6, 1.35, (n, k))   # ragged tooth lengths
+        fwd = rng.uniform(0.6, 1.25, (n, k))                             # teeth sweep forward
+        hng = hang[:, None] * rng.uniform(0.5, 1.3, (n, k))
+        tips.append(base + (d[:, None, :] * (fwd * reach)[..., None]
+                            + sgn * side[:, None, :] * reach[..., None]
+                            - up[:, None, :] * (hng * reach)[..., None]))
+    co = np.concatenate([mid, tips[0], tips[1]], axis=1)                 # (n, 3k+1, 3)
+    i = np.arange(k)
+    left = np.stack([i + 1, i, k + 1 + i], 1)                            # normal ~ +up
+    right = np.stack([i, i + 1, 2 * k + 1 + i], 1)
+    tri = np.concatenate([left, right], 0)
+    offs = (np.arange(n) * (3 * k + 1))[:, None, None]
+    buf.add_polys(co.reshape(-1, 3), [(tri[None] + offs).reshape(-1, 3)], mat=_NEEDLE, smooth=True)
 
 
-def _build_pine(height, crown_radius, seed, detail):
+def _build_pine(height, crown_radius, seed, detail, openness=0.45, bare_trunk=None):
     P = PINE_DETAIL_LEVELS[detail]
     rng = np.random.default_rng(int(seed) & 0xFFFFFFFF)
     noise = _Noise(int(seed) * 7 + 3)
     h = float(height)
-    s = (h / 7.0) ** 0.6  # size factor for tufts / spacing
+    s = h / 7.0                                   # linear size factor (sprays scale with the tree)
     cr = float(crown_radius)
+    op = float(np.clip(openness, 0.0, 1.0))
     spine = _Spine(h, rng)
     buf = _MeshBuf()
 
-    # --- trunk: horizontal rings (base ring exactly at z = 0), root flare, bark furrows
-    r0 = h * 0.021
-    t_tr = np.linspace(0.0, 1.0, P["trunk_rings"]) ** 1.15
-    flare = 1.0 + 0.55 * np.exp(-t_tr * h / 0.35)
+    # --- trunk: slender, tapering all the way into the leader spire; base ring exactly at z = 0
+    r0 = h * 0.0125
+    t_tr = np.linspace(0.0, 1.0, P["trunk_rings"]) ** 1.1
+    flare = 1.0 + 0.45 * np.exp(-t_tr * h / 0.3)
 
     def trunk_r(t):
-        return r0 * np.maximum(1.0 - 0.93 * np.asarray(t), 0.04) ** 1.1
+        return r0 * np.maximum(1.0 - np.asarray(t), 0.035) ** 0.95
 
-    radii = trunk_r(t_tr) * flare
-    path = spine(t_tr)
-    _tube(buf, path, radii, P["trunk_sides"], _BARK, rng=rng, noise=noise, bark_amp=0.07,
-          cap_tip=True, cap_base=True, horizontal_rings=True)
+    _tube(buf, spine(t_tr), trunk_r(t_tr) * flare, P["trunk_sides"], _BARK, rng=rng, noise=noise,
+          bark_amp=0.07, cap_tip=True, cap_base=True, horizontal_rings=True)
 
-    # --- branches: irregular whorls from ~25 % height to the leader
-    base_t = float(np.clip(0.25 + rng.uniform(-0.03, 0.04), 0.12, 0.5))
-    top_t = 0.94
-    spacing = P["whorl_spacing"] * s / h
-    n_whorls = max(4, int((top_t - base_t) / spacing))
-    whorl_t = np.linspace(base_t, top_t, n_whorls) + rng.uniform(-0.25, 0.25, n_whorls) * spacing
+    # --- bare lower trunk (18-25 % of the height) with a few dead twig stubs, like real pines
+    bare = float(bare_trunk) if bare_trunk is not None else rng.uniform(0.18, 0.25)
+    bare = float(np.clip(bare, 0.05, 0.6))
+    for _ in range(P["stubs"]):
+        tb = rng.uniform(0.35, 0.95) * bare
+        a = rng.uniform(0.0, _TAU)
+        Ls = rng.uniform(0.12, 0.32) * s
+        sj = np.linspace(0.0, 1.0, 3)
+        origin = spine(tb)[0]
+        dirv = np.array([math.cos(a), math.sin(a), rng.uniform(-0.5, 0.15)])
+        pts = origin + np.outer(sj * Ls, dirv / np.linalg.norm(dirv))
+        _tube(buf, pts, (0.35 * float(trunk_r(tb)) + 0.004) * (1.0 - 0.8 * sj), 3, _BARK, rng=rng)
+
+    # --- whorls: 8-14 separated tiers with real sky gaps between them
+    top_t = 0.93
+    n_whorls = int(np.clip(round(5.0 + 0.75 * h), 8, 14))
+    # the lowest whorl attaches above the bare line; the crown is remapped below so its lowest
+    # drooping needles end exactly on the bare line
+    attach0 = bare + 0.26 * cr / h
+    trunk_buf, buf = buf, _MeshBuf()
+    span = top_t - attach0
+    gap = span / n_whorls
+    whorl_t = attach0 + gap * (np.arange(n_whorls) + 0.5 + rng.uniform(-0.22, 0.22, n_whorls))
+    whorl_t[0] = attach0 + gap * rng.uniform(0.0, 0.15)
     asym_dir = rng.uniform(0.0, _TAU)
-    asym_amt = rng.uniform(0.08, 0.22)
-    tuft_base = 0.30 * s
-    branches = []  # (t, azimuth, length_scale)
+    asym_amt = rng.uniform(0.1, 0.24)
+    spray_w = 0.22 * s * (1.25 - 0.5 * op)        # needle-tooth reach
+    # spray spacing grows with tree size and whorl count -> polycount stays in budget
+    spacing = P["spray_spacing"] * s * (0.75 + 0.7 * op) * (n_whorls / 10.0)
+    plan = []  # (u, azimuth, length, t, elevation, sag, curl) per primary bough
     for w, tw in enumerate(whorl_t):
+        u = (tw - attach0) / span                 # 0 at the lowest whorl, 1 at the leader
         nb = int(rng.integers(P["per_whorl"][0], P["per_whorl"][1] + 1))
-        a0 = w * _GOLDEN_ANGLE * 1.7 + rng.uniform(0.0, _TAU)
+        if u > 0.8:
+            nb = max(3, nb - 1)
+        a0 = w * _GOLDEN_ANGLE + rng.uniform(0.0, _TAU)
+        profile = (1.0 - u) ** 0.82 * (0.78 + 0.22 * _smoothstep(0.0, 0.18, u))
         for b in range(nb):
-            a = a0 + b * _TAU / nb + rng.uniform(-0.38, 0.38)
-            branches.append((tw + rng.uniform(-0.012, 0.012), a, 1.0))
-        for _ in range(P["interwhorl"]):  # small filler branches between whorls
-            branches.append((tw + spacing * rng.uniform(0.3, 0.7), rng.uniform(0.0, _TAU), 0.55))
+            if rng.random() < 0.06 + 0.12 * op * (1.0 - u):
+                continue                          # shaded-out / missing bough -> big sky window
+            a = a0 + b * _TAU / nb + rng.uniform(-0.45, 0.45)
+            L = cr * profile * rng.uniform(0.68, 1.12) * (1.0 + asym_amt * math.cos(a - asym_dir))
+            if rng.random() < 0.1:
+                L *= rng.uniform(0.35, 0.6)       # broken / short bough
+            L = max(L, 0.16 * s)
+            tb = tw + rng.uniform(-0.15, 0.15) * gap
+            # primary bough: leaves the trunk level-ish, droops with gravity, tips turn up a bit
+            elev = math.radians(-8.0 + 38.0 * u + rng.uniform(-6.0, 6.0))
+            sag = (0.30 - 0.20 * u) * rng.uniform(0.75, 1.25)
+            curl = rng.uniform(-0.25, 0.25)
+            plan.append((u, a, L, tb, elev, sag, curl))
 
-    for tb, a, lscale in branches:
-        if tb >= 0.985:
-            continue
-        u = (tb - base_t) / (1.0 - base_t)
-        profile = (1.0 - u) ** 0.92 * (0.80 + 0.20 * _smoothstep(0.0, 0.15, u))
-        L = cr * profile * lscale * rng.uniform(0.78, 1.15) * (1.0 + asym_amt * math.cos(a - asym_dir))
-        if rng.random() < 0.09:
-            L *= rng.uniform(0.35, 0.55)  # broken / shaded-out branch -> sky gap
-        L = max(L, 0.18 * s)
-        elev = math.radians(-6.0 + 34.0 * u + rng.uniform(-7.0, 7.0))
-        sag = (0.24 - 0.12 * u) * rng.uniform(0.75, 1.25)
-        curl = rng.uniform(-0.3, 0.3)
+    # --- triangle budget: widen spray spacing (never shrink) if this crown would overshoot
+    k2 = 2 * P["teeth"]
+    keep_frac = 0.9 - 0.22 * op
+    fixed = (sum(int((sz - 2).sum()) for sz in trunk_buf.sizes)
+             + len(plan) * P["branch_sides"] * (2 * P["branch_segs"] + 1)
+             + len(plan) * 0.5 * P["pendants"] * 0.6 * k2 + 8 * k2)
+
+    def spray_tris(sp):
+        return sum((2 * max(1, int(L * 0.85 / sp)) * keep_frac + 1) * k2 for _u, _a, L, *_ in plan)
+
+    for _ in range(12):
+        est = fixed + spray_tris(spacing)
+        if est <= P["tri_budget"]:
+            break
+        spacing *= 1.0 + 0.6 * (est - P["tri_budget"]) / est + 0.02
+
+    for u, a, L, tb, elev, sag, curl in plan:
         nseg = P["branch_segs"]
         sj = np.linspace(0.0, 1.0, nseg + 1)
         az = a + curl * sj
         hor = sj * L * math.cos(elev)
-        z = L * (math.sin(elev) * sj - sag * sj ** 2 + 0.07 * sj ** 3)
+        z = L * (math.sin(elev) * sj - sag * sj ** 2 + 0.10 * sj ** 3)
         origin = spine(tb)[0]
         tr = float(trunk_r(tb))
-        pts = np.column_stack([np.cos(az) * (hor + tr * 0.5), np.sin(az) * (hor + tr * 0.5), z]) + origin
-        rb0 = min(tr * 0.55, 0.055 * s) + 0.006
-        rb = rb0 * (1.0 - 0.82 * sj)
-        _tube(buf, pts, rb, P["branch_sides"], _BARK, rng=rng)
+        pts = np.column_stack([np.cos(az) * (hor + tr * 0.4), np.sin(az) * (hor + tr * 0.4), z]) + origin
+        rb0 = min(tr * 0.5, 0.04 * s) + 0.005
+        _tube(buf, pts, rb0 * (1.0 - 0.8 * sj), P["branch_sides"], _BARK, rng=rng)
 
-        # tufts along the bough (bigger near the trunk / lower crown, smaller at tips & top)
-        n_t = max(1, int(round(L * 0.85 / (P["tuft_spacing"] * s))))
-        st = np.clip(np.linspace(0.25, 1.0, n_t) + rng.uniform(-0.05, 0.05, n_t), 0.15, 1.04)
-        for sv in st:
-            idx = min(int(sv * nseg), nseg - 1)
-            f = sv * nseg - idx
-            p = pts[idx] * (1 - f) + pts[min(idx + 1, nseg)] * f
-            tang = pts[min(idx + 1, nseg)] - pts[idx]
-            tang[2] *= 0.6
-            side = np.array([-math.sin(az[idx]), math.cos(az[idx]), 0.0])
-            r = tuft_base * (1.0 - 0.38 * sv) * (1.0 - 0.35 * u) * rng.uniform(0.72, 1.25)
-            c = p + side * r * rng.uniform(-0.4, 0.4) + np.array([0.0, 0.0, -0.18 * r])
-            _tuft(buf, c, tang, (r * 1.3, r * 1.05, r * 0.46), rng, noise, P["ico"], P["sprigs"])
+        # pinnate side sprays (both sides, staggered), shrinking toward the bough tip
+        n_st = max(1, int(L * 0.85 / spacing))
+        st = np.clip(np.linspace(0.16, 0.9, n_st) + rng.uniform(-0.04, 0.04, n_st), 0.1, 0.95)
+        st = np.repeat(st, 2) + np.tile([0.0, 0.5 / max(n_st, 1)], n_st) * 0.6
+        sign = np.tile([1.0, -1.0], n_st) * (1.0 if rng.random() < 0.5 else -1.0)
+        kept = rng.random(len(st)) > 0.1 + 0.22 * op       # ragged: some sprays missing
+        st, sign = np.clip(st[kept], 0.1, 0.97), sign[kept]
+        n_sp = len(st)
+        fidx = st * nseg
+        i0 = np.minimum(fidx.astype(int), nseg - 1)
+        f = (fidx - i0)[:, None]
+        org = pts[i0] * (1 - f) + pts[i0 + 1] * f
+        tang = pts[i0 + 1] - pts[i0]
+        tang /= np.linalg.norm(tang, axis=1, keepdims=True)
+        sv = np.column_stack([-np.sin(az[i0]), np.cos(az[i0]), np.zeros(n_sp)])
+        beta = np.radians(rng.uniform(32.0, 62.0, n_sp))
+        dirs = (np.cos(beta)[:, None] * tang + (np.sin(beta) * sign)[:, None] * sv
+                + _Z * rng.uniform(-0.3, 0.3, n_sp)[:, None])
+        size = (1.0 - 0.5 * st) * (0.5 + 0.5 * (1.0 - u)) * rng.uniform(0.7, 1.2, n_sp)
+        lens = np.minimum(1.15 * s * size, 0.85 * L)
+        # terminal spray extends the bough tip
+        tip_dir = pts[-1] - pts[-2]
+        org = np.vstack([org, pts[-1:] - tip_dir * 0.2])
+        dirs = np.vstack([dirs, tip_dir[None] + _Z * 0.08 * np.linalg.norm(tip_dir)])
+        lens = np.append(lens, min(0.75 * s * (0.55 + 0.45 * (1.0 - u)) * rng.uniform(0.8, 1.15), 0.9 * L))
+        size = np.append(size, 0.6 + 0.4 * (1.0 - u))
+        k = len(lens)
+        _sprays(buf, org, dirs, lens, spray_w * size * rng.uniform(0.8, 1.2, k),
+                hang=rng.uniform(0.55, 1.1, k) * (1.25 - 0.5 * u),
+                droop=rng.uniform(0.12, 0.4, k) * (1.0 - 0.6 * u), teeth=P["teeth"], rng=rng,
+                roll=rng.uniform(-0.9, 0.9, k))
+        # pendant "curtain" sprays hanging from the underside of lower / mid boughs
+        n_pd = int(rng.integers(0, P["pendants"] + 1)) if 0.12 < u < 0.75 else 0
+        if n_pd:
+            sp = rng.uniform(0.3, 0.9, n_pd)
+            fidx = sp * nseg
+            i0 = np.minimum(fidx.astype(int), nseg - 1)
+            f = (fidx - i0)[:, None]
+            org = pts[i0] * (1 - f) + pts[i0 + 1] * f
+            tang = pts[i0 + 1] - pts[i0]
+            tang /= np.linalg.norm(tang, axis=1, keepdims=True)
+            dirs = -_Z + 0.45 * tang + rng.normal(0.0, 0.2, (n_pd, 3))
+            plen = 0.42 * s * (1.0 - 0.6 * u) * rng.uniform(0.6, 1.1, n_pd)
+            _sprays(buf, org, dirs, plen, spray_w * 0.8 * rng.uniform(0.8, 1.2, n_pd),
+                    hang=rng.uniform(0.2, 0.5, n_pd), droop=np.zeros(n_pd), teeth=P["teeth"],
+                    rng=rng, side_hint=tang)
 
-    # --- leader: tufts hugging the top of the stem + an upward spire
-    top = spine(1.0)[0]
-    for k, tt in enumerate(np.linspace(top_t - 0.035, 0.985, 3)):
-        p = spine(tt)[0]
-        r = tuft_base * (0.55 - 0.12 * k) * rng.uniform(0.85, 1.1)
-        _tuft(buf, p, (math.cos(asym_dir), math.sin(asym_dir), 0.0), (r, r, r * 0.8), rng, noise,
-              P["ico"], max(P["sprigs"] // 2, 3), droop=0.1, up_bias=0.3)
-    r = tuft_base * 0.32
-    _tuft(buf, top - np.array([0.0, 0.0, r * 0.8]), (0.0, 0.0, 1.0), (r * 2.4, r, r), rng, noise,
-          P["ico"], max(P["sprigs"] // 3, 2), droop=-0.6, up_bias=0.6)
+    # --- exact bare trunk: squash the crown (anchored at the top whorl) onto the bare line
+    cv = buf.vertices
+    anchor = top_t * h
+    lowest = float(cv[:, 2].min())
+    if lowest < anchor - 1e-6:
+        cv[:, 2] = anchor + (cv[:, 2] - anchor) * ((anchor - bare * h) / (anchor - lowest))
+    buf.co = [cv]
+    trunk_buf.merge(buf)
+    buf = trunk_buf
+
+    # --- leader: the thin spire carries a few small, steep sprays hugging the stem to the tip
+    for tt, nl, ln in ((top_t + 0.012, 3, 0.32), (0.962, 3, 0.24), (0.982, 2, 0.16)):
+        ang = rng.uniform(0.0, _TAU) + np.arange(nl) * _TAU / nl + rng.uniform(-0.4, 0.4, nl)
+        org = np.repeat(spine(tt), nl, axis=0)
+        dirs = np.column_stack([np.cos(ang), np.sin(ang), np.full(nl, rng.uniform(1.0, 1.6))])
+        lens = ln * s * rng.uniform(0.8, 1.15, nl)
+        _sprays(buf, org, dirs, lens, spray_w * 0.6 * np.ones(nl), hang=np.full(nl, 0.5),
+                droop=np.full(nl, 0.1), teeth=P["teeth"], rng=rng, roll=rng.uniform(-0.6, 0.6, nl))
 
     co = buf.vertices
     co[:, 2] = np.maximum(co[:, 2], 0.0)  # nothing ever below the root plane
     buf.co = [co]
-    return buf, {"spine_top": top, "base_t": base_t, "whorls": int(n_whorls),
-                 "branches": len(branches)}
+    return buf, {"spine_top": spine(1.0)[0], "base_t": bare, "whorls": int(n_whorls),
+                 "branches": len(plan)}
 
 
 def pine_tree(name: str, height: float = 7.0, crown_radius: float | None = None, seed: int = 42,
-              detail: str = "medium", collection: str = "SET"):
-    """Build one organic, asymmetric evergreen pine; returns the mesh object (origin at z = 0).
+              detail: str = "medium", collection: str = "SET", openness: float = 0.45,
+              bare_trunk: float | None = None):
+    """Build one lacy, photographic conifer; returns the mesh object (origin at z = 0).
 
-    Curved, tapered rough bark trunk with root flare (seeded lean / S-bend, base ring exactly at
-    z = 0), irregular whorled branches from ~25 % height that droop with gravity (upper ones lift),
-    an asymmetric crown (one side fuller, occasional broken branches leave sky gaps) and ragged
-    multi-scale needle tufts: displaced flattened bough blobs plus crossed needle-sprig fringes.
-    Material slot 0 = ``BlenduhPineBark`` (rough dark bark), slot 1 = ``BlenduhPineNeedles``
-    (deep matte conifer, per-tree tint via Object Info Random). ``crown_radius`` defaults to
-    ``0.28 * height``. ``detail`` in ``low`` / ``medium`` / ``high``. Idempotent by ``name``.
+    Slender, subtly curved bark trunk (seeded lean / S-bend, root flare, base ring exactly at
+    z = 0) that tapers into a pointed leader spire, a bare lower trunk (``bare_trunk`` fraction of
+    the height, seeded 0.18-0.25 by default, with a few dead twig stubs), then 8-14 SEPARATED,
+    irregular whorls with sky gaps between them. Each whorl has 4-7 radiating, drooping primary
+    boughs (angular jitter, varied lengths, asymmetric crown, occasional missing / broken bough)
+    clad in alternate pinnate needle sprays: flat, serrated, tent-shaped fronds whose edges hang
+    below the midrib, with open space between them so sky filters through the canopy.
+    ``openness`` (0 dense .. 1 airy, default 0.45) widens spray spacing, narrows sprays and drops
+    more boughs. ~1.5-4.5 k triangles at ``medium``; ``detail`` in ``low`` / ``medium`` / ``high``.
+    Material slot 0 = ``BlenduhPineBark``, slot 1 = ``BlenduhPineNeedles`` (deep matte conifer,
+    per-tree tint via Object Info Random). ``crown_radius`` defaults to ``0.28 * height``.
+    Idempotent by ``name``.
     """
     key = str(detail).lower()
     if key not in PINE_DETAIL_LEVELS:
@@ -610,9 +684,13 @@ def pine_tree(name: str, height: float = 7.0, crown_radius: float | None = None,
     cr = float(crown_radius) if crown_radius is not None else 0.28 * float(height)
     if cr <= 0.0:
         raise ValueError(f"pine_tree: crown_radius must be > 0, got {crown_radius}")
+    if not 0.0 <= float(openness) <= 1.0:
+        raise ValueError(f"pine_tree: openness must be in [0, 1], got {openness}")
+    if bare_trunk is not None and not 0.05 <= float(bare_trunk) <= 0.6:
+        raise ValueError(f"pine_tree: bare_trunk must be in [0.05, 0.6], got {bare_trunk}")
     C.remove_if_exists(name, "OBJECT")
     C.remove_if_exists(name, "MESH")
-    buf, info = _build_pine(float(height), cr, int(seed), key)
+    buf, info = _build_pine(float(height), cr, int(seed), key, float(openness), bare_trunk)
     me = buf.to_mesh(name)
     me.materials.append(_bark_material())
     me.materials.append(_needle_material())
@@ -623,6 +701,8 @@ def pine_tree(name: str, height: float = 7.0, crown_radius: float | None = None,
     obj["blenduh_height"] = float(height)
     obj["blenduh_crown_radius"] = cr
     obj["blenduh_whorls"] = info["whorls"]
+    obj["blenduh_bare_trunk"] = float(info["base_t"])
+    obj["blenduh_openness"] = float(openness)
     return obj
 
 
@@ -645,19 +725,22 @@ def _ground_z(ground, x, y, z_hint=0.0):
 def tree_line(name: str, count: int = 8, arc_radius: float = 24.0, arc_span_deg: float = 110.0,
               center=(0.0, 0.0, 0.0), azimuth_center_deg: float = 0.0, height_range=(6.0, 11.5),
               depth_jitter: float = 4.0, seed: int = 42, collection: str = "SET",
-              detail: str = "medium", ground=None) -> list:
+              detail: str = "medium", ground=None, openness: float = 0.45) -> list:
     """Place a staggered, multi-depth arc of varied ``pine_tree``s behind a set.
 
     Azimuth 0 = +Y (behind the subject for the default -Y camera), +90 = +X. Trees alternate
     between a near and a far row (``depth_jitter`` metres apart, plus jitter), with varied
-    heights in ``height_range``, crown radii, Z rotations and seeds, so the camera sees layered
-    forest rather than a flat horizon. Objects are named ``<name>_00`` ...; a rerun removes every
+    heights in ``height_range``, crown radii, Z rotations, seeds, crown ``openness`` (jittered
+    +/- 0.12 around the given value), bare-trunk ratio (0.18-0.25) and per-tree needle tint, so
+    the camera sees a layered, lacy forest edge rather than a flat horizon. Objects are named ``<name>_00`` ...; a rerun removes every
     previous ``<name>_NN`` (also when ``count`` shrinks). ``ground`` (optional mesh, e.g. a
     ``terrain_patch``) drops each trunk onto its surface (sunk 5 cm).
     """
     count = int(count)
     if count < 1:
         raise ValueError(f"tree_line: count must be >= 1, got {count}")
+    if not 0.0 <= float(openness) <= 1.0:
+        raise ValueError(f"tree_line: openness must be in [0, 1], got {openness}")
     lo_h, hi_h = float(height_range[0]), float(height_range[1])
     if not 0.5 < lo_h <= hi_h:
         raise ValueError(f"tree_line: bad height_range {height_range!r}")
@@ -685,8 +768,10 @@ def tree_line(name: str, count: int = 8, arc_radius: float = 24.0, arc_span_deg:
         y = cy + math.cos(az) * radial
         h = float(heights[i])
         cr = h * rng.uniform(0.24, 0.33)
+        op = float(np.clip(float(openness) + rng.uniform(-0.12, 0.12), 0.0, 1.0))
         tree = pine_tree(f"{name}_{i:02d}", height=h, crown_radius=cr,
-                         seed=int(seed) * 1009 + i * 7919 + 17, detail=detail, collection=collection)
+                         seed=int(seed) * 1009 + i * 7919 + 17, detail=detail, collection=collection,
+                         openness=op, bare_trunk=rng.uniform(0.18, 0.25))
         z = cz
         if ground is not None:
             gz = _ground_z(ground, x, y, cz)
@@ -995,13 +1080,18 @@ def _box_mesh(name, sx, sy, sz):
 def mist_volume(name: str, size=(24.0, 24.0, 2.2), center=(0.0, 0.0, 0.0), density: float = 0.035,
                 height_falloff: float = 1.2, noise_scale: float = 4.0, anisotropy: float = 0.72,
                 color=(0.82, 0.88, 1.0), emission_strength: float = 0.0,
-                emission_color=(1.0, 0.35, 0.08), exclude_box=None, collection: str = "SET"):
+                emission_color=(1.0, 0.35, 0.08), exclude_box=None, collection: str = "SET",
+                edge_softness: float = 0.45):
     """Bounded ground mist / smoke domain (bottom at ``center[2]``); NEVER a World volume.
 
     A closed box (``size`` metres, outward normals) with a volume-only material:
     Principled Volume density = ``density`` (per metre, at the base) x exp(-height /
-    ``height_falloff``) x 3D noise wisps (``noise_scale`` = wisp size in metres) x soft fades at
-    the box sides and top (no visible slab edges) x (1 - ``exclude_box`` mask). ``exclude_box``
+    ``height_falloff``) x 3D noise wisps (``noise_scale`` = wisp size in metres) x a smooth 3D
+    ellipsoidal edge mask x (1 - ``exclude_box`` mask). The edge mask uses the box's Generated
+    coordinates ([0, 1]^3): a squared radial XY smoothstep from ``r_xy = 1`` (inscribed ellipse)
+    in to ``1 - edge_softness`` (default 0.45, clamped to [0, 0.95]), a soft ceiling fade below
+    the top and a thin floor fade (``0.1 * edge_softness`` of the height), so density reaches exactly 0 BEFORE any of the 6 walls and the domain
+    never shows box edges, even backlit against black. ``exclude_box``
     ``((xmin, xmax), (ymin, ymax), (zmin, zmax))`` in WORLD coordinates is kept crystal clear
     (soft 0.25 m transition outside it) for building interiors. ``emission_strength > 0`` adds a
     heat-lit smoke glow in ``emission_color`` that is strongest at the base and fades faster
@@ -1014,6 +1104,7 @@ def mist_volume(name: str, size=(24.0, 24.0, 2.2), center=(0.0, 0.0, 0.0), densi
         raise ValueError(f"mist_volume: size must be positive, got {size!r}")
     if height_falloff <= 0.0 or noise_scale <= 0.0:
         raise ValueError("mist_volume: height_falloff and noise_scale must be > 0")
+    soft = float(np.clip(float(edge_softness), 0.0, 0.95))
     cx, cy, cz = (float(v) for v in center)
     C.remove_if_exists(name, "OBJECT")
     C.remove_if_exists(name, "MESH")
@@ -1029,8 +1120,8 @@ def mist_volume(name: str, size=(24.0, 24.0, 2.2), center=(0.0, 0.0, 0.0), densi
     wsep = N.new("ShaderNodeSeparateXYZ")
     N.link(geo.outputs["Position"], wsep.inputs["Vector"])
     tc = N.new("ShaderNodeTexCoord")
-    lsep = N.new("ShaderNodeSeparateXYZ")  # object-space (box-local) position
-    N.link(tc.outputs["Object"], lsep.inputs["Vector"])
+    gsep = N.new("ShaderNodeSeparateXYZ")  # Generated: box-local, normalised to [0, 1]^3
+    N.link(tc.outputs["Generated"], gsep.inputs["Vector"])
     height = N.math("MAXIMUM", N.math("SUBTRACT", wsep.outputs["Z"], cz), 0.0)
     falloff = N.math("EXPONENT", N.math("DIVIDE", height, -float(height_falloff)))
     # Wispy 3D noise in world space (stays put if the box moves).
@@ -1041,11 +1132,17 @@ def mist_volume(name: str, size=(24.0, 24.0, 2.2), center=(0.0, 0.0, 0.0), densi
     nz.inputs["Distortion"].default_value = 0.35
     N.link(geo.outputs["Position"], nz.inputs["Vector"])
     wisps = N.map_range(nz.outputs["Fac"], 0.34, 0.68, 0.12, 1.7)
-    # Soft fades at the box sides / top so the domain never reads as a slab.
-    fx = N.map_range(N.math("SUBTRACT", sx / 2, N.math("ABSOLUTE", lsep.outputs["X"])), 0.0, 0.15 * sx)
-    fy = N.map_range(N.math("SUBTRACT", sy / 2, N.math("ABSOLUTE", lsep.outputs["Y"])), 0.0, 0.15 * sy)
-    ft = N.map_range(N.math("SUBTRACT", sz, lsep.outputs["Z"]), 0.0, 0.3 * sz)
-    shape = N.math("MULTIPLY", N.math("MULTIPLY", fx, fy), N.math("MULTIPLY", ft, wisps))
+    # Smooth 3D ellipsoidal edge mask -> exactly 0 before any wall (no slab / box edges).
+    dx = N.math("MULTIPLY", N.math("SUBTRACT", gsep.outputs["X"], 0.5), 2.0)
+    dy = N.math("MULTIPLY", N.math("SUBTRACT", gsep.outputs["Y"], 0.5), 2.0)
+    r_xy = N.math("SQRT", N.math("ADD", N.math("MULTIPLY", dx, dx), N.math("MULTIPLY", dy, dy)))
+    eps = 1e-4
+    radial = N.map_range(r_xy, 1.0 - max(soft, eps), 1.0, 1.0, 0.0)          # 1 inside -> 0 at r = 1
+    radial = N.math("MULTIPLY", radial, radial)            # squared smoothstep: long, gentle tail
+    ceiling = N.map_range(gsep.outputs["Z"], 0.94 - 0.55 * soft, 0.98, 1.0, 0.0)  # 0 above z = 0.98
+    floor = N.map_range(gsep.outputs["Z"], 0.002, 0.002 + max(0.1 * soft, eps))   # thin floor fade
+    edges = N.math("MULTIPLY", radial, N.math("MULTIPLY", ceiling, floor))
+    shape = N.math("MULTIPLY", edges, wisps)
     if exclude_box is not None:
         (x0, x1), (y0, y1), (z0, z1) = ((float(a), float(b)) for a, b in exclude_box)
         if not (x0 < x1 and y0 < y1 and z0 < z1):
@@ -1077,6 +1174,7 @@ def mist_volume(name: str, size=(24.0, 24.0, 2.2), center=(0.0, 0.0, 0.0), densi
     obj["blenduh_volume"] = True
     obj["blenduh_role"] = "volume"
     obj["blenduh_env"] = "mist_volume"
+    obj["blenduh_edge_softness"] = soft
     obj.display_type = "WIRE"
     obj.hide_select = True
     return obj
