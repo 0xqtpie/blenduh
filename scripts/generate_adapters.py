@@ -32,7 +32,10 @@ SKILL_MD = os.path.join(SKILL_DIR, "SKILL.md")
 CLI = os.path.join(SKILL_DIR, "tools", "blender_cli.py")
 REFERENCES = ("modeling", "materials", "lighting", "camera-render", "animation-rigging",
               "atmosphere-vfx", "api-5x")
-MIN_LINES, MAX_LINES = 140, 170
+MIN_LINES, MAX_LINES = 140, 185
+# Verbs the `## Verbs` block must document: v2.0 tools 7-8 and the widened placement / delivery calls.
+REQUIRED_VERBS = ("decal_canvas", "apply_decal", "pine_tree", "tree_line", "terrain_patch", "scatter",
+                  "mist_volume", "render_mp4", "place", "light_rig", "deliver")
 
 NO_HOOK_NOTE = (
     "> This host has no Stop hook. Nothing will stop you from ending the turn on an unviewed\n"
@@ -153,16 +156,22 @@ def check_skill(body: str, raw: str) -> list[str]:
         names.update(re.findall(r"B\.([A-Z][A-Z_]+)", line))
     for name in sorted(set(re.findall(r"\bB\.([A-Za-z_]\w*)", body)) - names):
         problems.append(f"SKILL.md mentions B.{name}, which the live API does not export")
+    documented = set()
     for line in fenced(body, "Verbs"):
         parsed = call_args(line)
         if not parsed or parsed[0] not in live:
             continue
         verb, args = parsed
+        documented.add(verb)
         live_names = {a.split("=")[0].strip("* ") for a in live[verb]}
         for arg in args:
             if ("=" in arg and arg not in live[verb]) or arg.split("=")[0] not in live_names:
                 problems.append(f"B.{verb}: `{arg}` is not in the live signature "
                                 f"({', '.join(live[verb])})")
+
+    for verb in REQUIRED_VERBS:
+        if verb not in documented:
+            problems.append(f"B.{verb} must have a live signature line in the Verbs block")
 
     # CLI block: subcommands and flags against argparse --help.
     subs = set(re.search(r"\{([\w,]+)\}", cli("--help")).group(1).split(","))

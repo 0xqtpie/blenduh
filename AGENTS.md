@@ -35,6 +35,6 @@ python3 tests/test_integration.py
 2. **Never invoke Blender without `--python-exit-code 3`:** Plain `blender --background --python` exits `0` on uncaught Python exceptions. Always route through `blender_cli.py run` or pass `--python-exit-code 3`.
 3. **Zero external pip dependencies:** Everything in `skills/blender-production/tools/` uses Python stdlib + Blender's bundled `bpy`, `bmesh`, `mathutils`, `bpy_extras`, and `numpy`.
 4. **No double-AgX on contact sheets:** Never call `bpy.data.images.save_render()` on already-sRGB tiles. Use `_compat.save_rgba_u8_png()`.
-5. **Keep `SKILL.md` lean (`<= 170` lines):** `scripts/generate_adapters.py --check` enforces line budget, live verb/default sync, preset list sync, and reference path existence.
+5. **Keep `SKILL.md` lean (`<= 185` lines, aim for `<= 175`):** `scripts/generate_adapters.py --check` enforces line budget, live verb/default sync, required v2.0 verbs, preset list sync, and reference path existence.
 6. **Keep `evals/` independent:** `evals/metrics.py` must NEVER import `blendy`. Do not modify frozen prompts or thresholds in `evals/challenges.json` / `evals/metrics.py` without re-scoring all arms.
 7. **Look at actual renders:** Whenever changing shaders, lighting rigs, framing, or geometry UV math, re-render the affected gallery sheets and inspect the PNG pixels directly before committing.
