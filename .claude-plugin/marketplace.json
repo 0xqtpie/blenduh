@@ -1,0 +1,26 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "blendy",
+  "description": "Production-grade Blender 5.x skill for coding agents",
+  "owner": {
+    "name": "blendy"
+  },
+  "plugins": [
+    {
+      "name": "blendy",
+      "source": "./",
+      "description": "Production Blender 5.x skill (skills/blender-production): clay-first review loop, the blendy toolkit, numeric audits, and a Stop hook that blocks unviewed or failing renders.",
+      "version": "0.1.0",
+      "license": "MIT",
+      "category": "creative",
+      "keywords": [
+        "blender",
+        "bpy",
+        "3d",
+        "rendering",
+        "look-dev",
+        "animation"
+      ]
+    }
+  ]
+}

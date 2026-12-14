@@ -1,0 +1,161 @@
+---
+name: blender-production
+description: Production-quality Blender 5.x work driven by headless Python — modeling, materials, lighting, cameras, rendering and animation. Use for ANY request to build, shade, light, render or animate a scene in Blender (product shots, architecture, look-dev, motion, VFX stills). Enforces a clay-first loop of numeric audits plus a contact sheet you must actually open, using the bundled `blendy` toolkit (`import blendy as B`) and `tools/blender_cli.py`.
+license: MIT
+---
+
+# Blender Production
+
+Agent renders look bad for one reason above all others: nobody looks at them. This skill is a
+loop that makes you look. Follow it stage by stage; do not write one big script and ship it.
+
+`cli` below means `python3 <this skill's directory>/tools/blender_cli.py` (use the absolute path).
+Every scene is a script that starts with `import blendy as B` and is run with `cli run`.
+Never call `blender` directly: plain `--python` exits 0 when your script crashes.
+
+## The loop: clay first
+
+| Stage | You do | Ends with | Passes when |
+|---|---|---|---|
+| **0 Brief** | Six comment lines at the top of the script: subject and hero feature · real-world size in metres · key-light direction and mood · three-colour palette · lens and angle · what the viewer notices first | nothing to run | The six lines are in the script header |
+| **1 Clay blockout** | Geometry, `B.place` grounding, `B.backdrop`, `B.light_rig`, `B.camera` + `B.frame`. No materials | `cli run scene.py -- --out out/pass1 --clay` → script calls `B.review(out, clay=True, quality="draft")` | No `GEO_*`, `IMG_*` or `LIGHT_*` FAIL (`MAT_MISSING` is expected here); the silhouette reads in the CLAY panel |
+| **2 Look-dev** | `B.material` presets with `wear` / `smudge` / `dust`, labels, `B.compositor_post` | `B.review("out/pass2", quality="draft")` | 0 FAIL, and no geometry FAIL came back |
+| **3 Polish** | Fix the single worst visible defect. One category per pass: form, light, material or camera | `B.review("out/pass3", quality="draft")` | That defect is gone and nothing regressed |
+| **4 Deliver** | Nothing new. Final-quality render of the accepted scene | `B.deliver("out/final")` | 0 FAIL, and the last review was accepted |
+
+After **every** review, in this order:
+
+1. Read the verdict block. Each FAIL line ends with a literal fix (`-> B.place(knob, on=body)`). Apply it. Never "fix" a FAIL by deleting the ambitious part of the scene.
+2. Open `out/passN/sheet.png` (HERO · CLAY · DETAIL 100% · OVERVIEW) and look at all four panels.
+3. Prove it: `cli accept out/passN <TOKEN> --defects "1. ...; 2. ...; 3. ..."`. The 3-character token is burned into the sheet's corner and is printed nowhere. List three defects you can see, even when the audit says OK. Then fix defect 1 in the next pass.
+
+**Animation adds a motion gate after Stage 1, before any material work:** render
+`B.render_motion_filmstrip(scene, "out/motion.png")` and open it, then get zero `MOT_*` FAILs from
+`B.analyze_motion` on each mover, `B.check_joint_integrity` and `B.check_ground_contact_and_clipping`.
+(`include_motion=True` on `B.review` runs only `analyze_motion`; joints and contact are your calls.)
+
+Start from `templates/studio_hero.py` or `templates/exterior_arch.py`: both show the brief
+header, the `--out` / `--clay` / `--deliver` flags and the review-then-deliver flow.
+
+## The 10 rules
+
+1. **Scale.** Metres, Z up, real-world size. Everything rests on something: `B.place`, never Z arithmetic.
+2. **No raw primitives.** Nothing from `bpy.ops.mesh.primitive_*` is visible. Every hard edge carries a bevel of 0.5–2% of the part size.
+3. **Three levels of form.** Silhouette, then secondary breakup (seams, panels, insets), then tertiary detail (fasteners, grooves, text).
+4. **Light in a hierarchy.** Large soft key, fill about two stops under, rim to separate. Never one bare point or sun. Give reflections an environment: `B.light_rig`.
+5. **Materials have texture.** Roughness is always texture-driven; no flat colours; metallic is 0 or 1; albedo is never pure black or white.
+6. **Texture scale is physical.** Feature size is in metres against the object (`scale_m=`), never a magic number.
+7. **The lens is a decision.** 85–100 mm for products, 24–35 mm for architecture. Frame with `B.frame`; it derives the aperture from subject depth.
+8. **Ground the subject.** Sweep, set or environment with a visible contact shadow: `B.backdrop`. No infinite-plane horizon.
+9. **Motion has weight.** Offsets, eases, arcs and holds. Pivots sit at joints (`B.set_pivot`, `B.parent_at`). Nothing starts and stops on the same frames.
+10. **View every render.** Fix the worst defect first. Change one category per pass.
+
+## CLI
+
+```text
+cli probe   [--refresh] [--json]                                   # engines, GPU, AgX looks (cached)
+cli run     script.py [--open in.blend] [--save out.blend] [--verbose] [-- script args]
+cli review  scene.blend --out DIR [--clay] [--quality draft] [--include-uv] [--include-motion]
+cli deliver scene.blend --out DIR [--quality final] [--mp4] [--no-save-blend]   # exit 2 on any FAIL
+cli accept  OUT_DIR TOKEN --defects "1. ...; 2. ...; 3. ..."      # token mismatch = exit 1
+cli audit   scene.blend --out DIR [--quality draft]                # any .blend, even a foreign one
+cli api     [--live]                                               # full live verb sheet
+```
+
+`cli run` exits 3 on a Python exception. Script arguments go after `--`.
+
+## Verbs (`import blendy as B`)
+
+Signatures are live ones; trailing options are omitted. `cli api` prints all of them.
+
+```python
+# scene
+B.new_scene(engine='CYCLES', look='AgX - Medium High Contrast', exposure=0.0, fps=24, frame_start=1, frame_end=120, quality='review')
+B.hero()                                   # objects in the HERO collection; default target everywhere
+# form: metres, bevelled, UV'd, origin='bottom' rests on z=0, reruns never make `.001`
+B.rounded_box(name, size=(1.0, 1.0, 1.0), corner_radius=0.0, edge_bevel=0.01)
+B.chamfered_cylinder(name, radius=0.5, depth=1.0, bevel_width=0.01, knurl=0)
+B.lathe(name, profile_rz, segments=64, sharp_indices=(), thickness=0.0)    # (r, z) bottom -> top
+B.loft(name, rings, cyclic_u=True, cap_ends=False)
+B.extrude_profile(name, outline_xy, depth=0.1, bevel_width=0.002)
+B.pipe(name, points, radius=0.01)
+B.fuse_organic(name, objects, voxel_size=0.005, smooth_iterations=4)         # organic blends
+B.boolean_cut(target, cutter, operation='DIFFERENCE', bevel_width=0.0)
+B.emboss_text(name, text, size=0.01, extrude=0.0004)
+B.array(obj, count=4, step=(0.1, 0.0, 0.0), radial_axis=None, radial_radius=0.0)
+B.place(obj, on=None, align='center', at=(0.0, 0.0), gap=0.0, against=None)  # on='ground' | object
+B.add_edge_bevel_and_weighted_normals(obj, width=0.005, segments=3)          # for your own meshes
+# look
+B.material(target, preset, color=None, roughness=None, wear=0.0, smudge=0.0, dust=0.0, scale_m=None)
+B.light_rig(preset, subject=None, key_azimuth=40.0, key_fill_stops=2.0, exposure_offset=0.0)
+B.backdrop(kind='sweep', size=None, subject=None, material_preset=None)      # + color='#14161a'
+B.compositor_post(bloom=0.1, vignette=0.12, contrast=0.0, warm_highlights=False)
+# camera
+B.camera(name='HeroCamera', lens_mm=85.0, fstop=None, architectural_shift=False)
+B.frame(cam, targets=None, azimuth_deg=35.0, elevation_deg=20.0, fill_ratio=0.72, rule_of_thirds=(0.0, 0.0), eye_height=None)
+B.animate_camera(cam, target=None, keys=None, orbit_sweep_deg=45.0, frame_start=1, frame_end=120)
+# motion
+B.set_pivot(obj, world_pos)
+B.parent_at(child, parent, pivot=None, bone_name=None)
+B.key(obj, prop, frame_values, ease='EASE_IN_OUT')                           # {frame: value}
+B.key_with_overshoot(obj, prop, frame_start, frame_end, start_val, end_val, overshoot_pct=0.08)
+B.stagger_keys(objs, prop, frame_values, offset_frames=3)
+B.make_armature_chain(name, joints, bone_names=None, ik_target=None, pole_target=None)
+B.analyze_motion(obj, loop=False, allow_constant_speed=False)
+B.check_joint_integrity(joint_pairs, tolerance=0.002)
+B.check_ground_contact_and_clipping(moving_objs, ground_z=0.0, static_objs=None, allow_pairs=None)
+B.render_motion_filmstrip(scene, output_path, num_frames=8, quality='draft')
+# UV: only matters for UV-driven patterns, labels and export
+B.analyze_uvs(obj)
+B.smart_unwrap_and_pack(obj, method='MINIMUM_STRETCH')
+B.render_uv_diagnostic(obj, output_path)
+# gates
+B.review(out_dir, targets=None, clay=False, quality='review', include_uv=False, include_motion=False, allow_edge_touch=False)
+B.deliver(out_dir, targets=None, quality='final', save_blend=True, allow_edge_touch=False, render_mp4=False)
+```
+
+- **Materials** (`B.MATERIAL_PRESETS`): `anodized_aluminum` `brushed_steel` `aged_brass` `brushed_copper` `mirror_chrome` `painted_metal` `glazed_ceramic` `matte_plaster` `concrete` `weathered_stone` `walnut_wood` `linen_fabric` `plastic_matte` `plastic_gloss` `rubber_matte` `rubber_translucent` `obsidian_gloss` `clear_glass` `frosted_glass` `emissive` `obsidian_magma`
+- **Patterns** (`pattern=` on `B.material`): `brushed_metal` `anodized_grain` `ceramic_glaze` `weathered_stone` `concrete` `wood_grain` `woven_fabric` `wet_surface` `frosted_glass` `obsidian_magma` `uv_dot_grid`
+- **Light rigs**: `softbox_product` `dramatic_rim` `window_light` `daylight_arch` `golden_hour` `blue_hour` `night_practical`
+- **Backdrops**: `sweep` `table` `terrace` `ground` · **Camera presets** (`B.CAMERA_PRESETS`): `PRODUCT_HERO` `ARCHITECTURAL` `CINEMA_ESTABLISHING` `PORTRAIT_HERO` `MACRO_DETAIL` `STANDARD_50MM`
+- **Verdict codes**: `GEO_*` form and grounding · `MAT_*` materials · `LIGHT_*` rig · `IMG_*` exposure and framing · `UV_*` · `MOT_*` motion. A typo in a preset or socket name raises and lists the valid names.
+
+## Reference routing
+
+Read **at most one** reference per task, picked from this table. The only exception: when you
+are debugging a 5.x crash or a visual defect you cannot explain, also read `references/api-5x.md`.
+
+| Task | Read | Light rig | Lens |
+|---|---|---|---|
+| Product or hard-surface hero, organic forms, UVs | `references/modeling.md` | `softbox_product`, `dramatic_rim` | 85–100 mm |
+| Surfaces look plastic, flat or wrongly scaled; glass, wear, labels | `references/materials.md` | `softbox_product` | 85–105 mm |
+| Mood, exposure, flat or blown-out light, skies, interiors | `references/lighting.md` | `window_light`, `golden_hour`, `blue_hour`, `night_practical` | as the subject needs |
+| Architecture, framing, depth of field, noise, compositor, colour | `references/camera-render.md` | `daylight_arch`, `golden_hour`, `blue_hour` | 24–35 mm + `architectural_shift=True` |
+| Animation, rigs, mechanical or character motion | `references/animation-rigging.md` | `softbox_product` | 50 mm, wide enough for the whole move |
+| Mist, god rays, water, embers, smoke, glow, physics | `references/atmosphere-vfx.md` | `dramatic_rim`, `night_practical` | 50–85 mm |
+| `AttributeError` / `TypeError` / enum crash, or symptom → cause lookup | `references/api-5x.md` | n/a | n/a |
+
+## Top 10 Blender 5.x traps
+
+Your training data is mostly Blender 2.8–4.x. These are dead in 5.3.1. Use the live form.
+
+| Dead (crashes or silently does nothing) | Live in 5.3.1 |
+|---|---|
+| `render.engine = 'BLENDER_EEVEE_NEXT'` | `'BLENDER_EEVEE'`: `B.new_scene(engine=...)` |
+| `action.fcurves`, `action.groups` | Slotted actions: `B.key(...)`, or `B.get_or_create_channelbag(obj).fcurves`. An action with no `action_slot` bound animates nothing |
+| `scene.node_tree`, `scene.use_nodes`, `CompositorNodeComposite` | `scene.compositor_effects`: `B.compositor_post()` or `B.get_or_create_compositor_tree()` |
+| `mesh.use_auto_smooth`, `auto_smooth_angle`, `calc_normals_split()` | `B.set_smooth_shading(obj, auto_smooth_angle_deg=30)` (`shade_smooth()` + `set_sharp_from_angle()`) |
+| `mod["Socket_2"] = v`, `tree.inputs.new(...)` on Geometry Nodes | `B.set_gn_input(mod, name, v)` (`mod.properties.inputs.<id>.value`), `tree.interface.new_socket(...)` |
+| `sky_type = 'NISHITA'`, `.dust_density` | `'MULTIPLE_SCATTERING'`, `.aerosol_density`: `B.light_rig('daylight_arch')` sets a calibrated exposure |
+| `ShaderNodeTexMusgrave`, `ShaderNodeMixRGB` | `ShaderNodeTexNoise`; `B.new_mix_node` + `B.mix_socket(node, 'A_Color')`. Mix sockets share names, and `Factor` defaults to 1.0 |
+| `mat.use_nodes = True`; Principled `'Specular'`, `'Transmission'`, `'Emission'`, `'Clearcoat'`, `'Subsurface'` | `B.ensure_material_nodes(mat)`; `B.set_bsdf_input(bsdf, 'Transmission Weight', v)` — also `'Specular IOR Level'`, `'Emission Color'`, `'Coat Weight'`, `'Subsurface Weight'` |
+| `image_settings.file_format = 'FFMPEG'` | Set `media_type = 'VIDEO'` first: `B.deliver(out, render_mp4=True)` |
+| `bpy.ops.x({'object': o})`, `BooleanModifier.solver = 'FAST'`, bare `blender -b -P` | `with bpy.context.temp_override(...)`; `B.boolean_cut` picks `EXACT` / `MANIFOLD`; `cli run` |
+
+## Budgets and stopping
+
+- Iterate at `quality="draft"` (640×360, seconds per sheet). `"review"` is 960×540, `"final"` is 1920×1080. Only `B.deliver` renders final.
+- At most **4** review passes, then deliver the best accepted one and say what is still wrong.
+- **Never ship pass 1.** A first render with 0 FAIL has still not been improved once.
+- Stop when a pass has 0 FAIL, is accepted, and your three listed defects are all minor.
+- **Numbers catch broken; eyes judge good.** A clean audit is the floor, not the goal. The sheet decides.

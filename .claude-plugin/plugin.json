@@ -1,0 +1,21 @@
+{
+  "name": "blendy",
+  "version": "0.1.0",
+  "description": "Production Blender 5.x skill: a clay-first review loop, the blendy toolkit (import blendy as B), numeric audits, and a Stop hook that will not let a render ship unviewed.",
+  "author": {
+    "name": "blendy"
+  },
+  "license": "MIT",
+  "keywords": [
+    "blender",
+    "bpy",
+    "3d",
+    "rendering",
+    "look-dev",
+    "cycles",
+    "animation",
+    "agent-skill"
+  ],
+  "skills": "./skills/",
+  "hooks": "./.claude-plugin/hooks/hooks.json"
+}
