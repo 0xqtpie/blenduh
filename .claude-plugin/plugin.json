@@ -6,6 +6,7 @@
     "name": "blendy"
   },
   "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
   "keywords": [
     "blender",
     "bpy",
