@@ -13,11 +13,11 @@ AI agents writing raw `bpy` scripts fail in predictable ways:
 2. **Blender 5.x broke legacy training data** — `action.fcurves`, `scene.node_tree`, `CompositorNodeComposite`, `ShaderNodeTexMusgrave`, `sky_type='NISHITA'`, `mesh.use_auto_smooth`, `BLENDER_EEVEE_NEXT`, and `mod["Socket_2"]` are all removed or crash in Blender 5.3.1.
 3. **Raw primitives + uniform roughness + broken UVs** — razor-sharp unbeveled boxes, constant `0.5` roughness, non-manifold handle junctions, and stretched UVs give away amateur CG immediately.
 
-**Blenduh v2.0** enforces a **clay-first visual review loop** with:
-- A flat `import blenduh as B` toolkit covering smooth geometry, metre-scaled procedural PBR textures, calibrated OpenPBR materials & lighting rigs, Jacobian UV stretch diagnostics, aspect-exact framing/rendering, slotted-action rigging/motion QA, **procedural 2D decals/OLED displays/labels (`graphics.py`)**, and **organic evergreens/terrain/GeoNodes scatter/mist (`environment.py`)**.
+**Blenduh v3.0** enforces a **clay-first visual review loop** with:
+- A flat `import blenduh as B` toolkit covering smooth geometry, metre-scaled procedural PBR textures, calibrated OpenPBR materials & 8 lighting rigs (including `hdri` IBL + graded `blue_hour`), Jacobian UV stretch diagnostics, aspect-exact framing/rendering with decal-aware `DETAIL` zoom, slotted-action rigging/motion QA, **procedural 2D decals + external PNG logo stamping (`graphics.py`)**, **lacy evergreens/terrain/GeoNodes scatter/soft-edge mist (`environment.py`)**, and **real-world `.glb`/`.obj`/`.fbx`/`.usd`/`.stl`/`.ply`/`.blend` asset ingestion (`ingest.py`)**.
 - **Two-stage fast look-dev** (`--stage geo` → `base.blend` → `--stage lookdev` via `blender_cli.py run --open`), avoiding geometry rebuilds while iterating shaders and lighting.
 - A **4-panel look-dev contact sheet** (`HERO`, `CLAY`, `DETAIL 100%`, `OVERVIEW`) with an **unambiguous random 3-character visual proof token** burned into the corner (`blender_cli.py accept <dir> <TOKEN> --defects "..."`) — proving the agent actually opened and inspected the pixels.
-- A **≤ 15-line stdout verdict block** (`FAIL CODE measured -> literal fix`), non-zero exit codes (`--python-exit-code 3`, exit `2` on failed delivery), and an optional **localhost live Blender bridge** (`blenduh_mcp_bridge.py`).
+- A **≤ 15-line stdout verdict block** (`FAIL CODE measured -> literal fix`), non-zero exit codes (`--python-exit-code 3`, exit `2` on failed delivery), and an optional **localhost live Blender bridge + zero-dependency stdio MCP server** (`blender_cli.py mcp --print-config`).
 - A **Claude Code Plugin + Stop Hook** (`.claude-plugin/`) that blocks finishing a turn with unaccepted or failing renders (`claude plugin validate .` → 0 warnings).
 
 ---
@@ -37,33 +37,21 @@ AI agents writing raw `bpy` scripts fail in predictable ways:
 
 ---
 
-## Comparative Benchmark Results (v2.0)
+## Comparative Benchmark Results (`v1 → v2.0 → v3.0`, 10 Challenges)
 
-Evaluated on **Blender 5.3.1 (Apple M4 Pro Metal GPU)** using an independent scorer ([evals/metrics.py](evals/metrics.py) `v1.1.0`, `blenduh_imported: false`) and strictly blind side-swapped visual judging by fresh **Claude Fable 5.2 (`effort: "high"`)** instances (100% orientation-swap consistency across every pair). Full methodology, `v1 → v1.1 → v2.0` progression, render-time cost tables, and honest caveats are in [evals/RESULTS.md](evals/RESULTS.md).
+Evaluated on **Blender 5.3.1 (Apple M4 Pro Metal GPU)** using an independent scorer ([evals/metrics.py](evals/metrics.py) `v2.0.0`, `blenduh_imported: false`) and strictly blind side-swapped visual judging by fresh isolated **Claude Fable 5.2 (`effort: "high"`)** instances (100% orientation-swap consistency across every pair). Full breakdown, unseen `C6–C10` forensics, and honest limitations are in [evals/RESULTS.md](evals/RESULTS.md).
 
-### 1. Opus 5.5: Baseline vs Blenduh Skill v2.0 (All 5 Challenges)
-
-| Challenge | Obj Base (/40) | Obj Skill v2.0 (/40) | Blind Vis Base (/60) | Blind Vis Skill v2.0 (/60) | Total Base (/100) | Total Skill v2.0 (/100) | Blind Winner |
+| Benchmark Suite | Objective Base | Objective Skill | Blind Visual Base | Blind Visual Skill | Combined Base | Combined Skill | Outcome |
 |---|---:|---:|---:|---:|---:|---:|---|
-| **C1 Pocket Synth** *(product, decals)* | 39.38 | **40.00** | 46.8 | **48.0** | 86.18 | **88.00** | **Skill v2.0** |
-| **C2 Dotted Pitcher** *(UV test-grid swap)* | 36.84 | **40.00** | 45.6 | **48.0** | 82.44 | **88.00** | **Skill v1.1** |
-| **C3 Blue-Hour Pavilion** *(arch, pines, mist)* | 30.91 | **39.92** | 37.2 | **51.6** | 68.11 | **91.52** | **Skill v2.0** |
-| **C4 Pick-and-Place Arm** *(144f MP4)* | 38.50 | **39.99** | 45.6 | **48.0** | 84.10 | **87.99** | **Skill** |
-| **C5 Magma Core** *(shader, VFX, smoke)* | 35.00 | **38.88** | **49.2** | 38.4 | **84.20** | 77.28 | Baseline |
-| **TOTAL (/500)** | **180.63** | **198.78 (+18.16)** | **224.4** | **234.0 (+9.6)** | **405.03** | **432.78 (+27.75)** | **4/5 (80%) visual · 5/5 obj** |
+| **Core `C1–C5` (Opus 5.5, v2.0)** | 180.63 / 200 | **198.78 / 200 (+18.16)** | 224.4 / 300 | **234.0 / 300 (+9.6)** | 405.03 / 500 | **432.78 / 500 (+27.75)** | **5/5 obj · 4/5 (80%) visual** |
+| **Ablation `Arm A′` (`C1–C3`, Generic Loop)** | 103.04 / 120 | **119.92 / 120 (+16.88)** | 133.2 / 180 | **153.6 / 180 (+20.4)** | 236.24 / 300 | **273.52 / 300 (+37.28)** | **3/3 (100% Sweep)** |
+| **Cross-Model `Sonnet 5.5` (`C1–C3`, v3.0)** | 103.72 / 120 | **118.82 / 120 (+15.10)** | 156.0 / 180 | **156.0 / 180 (+0.0)** | 259.72 / 300 | **274.82 / 300 (+15.10)** | **3/3 obj · visual parity · +15.1** |
+| **Unseen Exam `C6–C10` (Opus 5.5, v3.0)** | 190.95 / 200 | **197.92 / 200 (+6.97)** | **238.8 / 300** | 222.0 / 300 (−16.8) | **429.75 / 500** | 419.92 / 500 (−9.83) | **4/5 obj** · 2/5 visual (C7, C10) |
+| **All 10 (`C1–C10`, Opus 5.5 v3.0)** | 371.58 / 400 | **396.88 / 400 (+25.30)** | **464.4 / 600** | 450.0 / 600 (−14.4) | 835.98 / 1000 | **846.88 / 1000 (+10.90)** | **9/10 obj · 6/10 visual** |
 
-### 2. Iteration Ablation (`Arm A′`) & Cross-Model Transfer (`Sonnet 5.5`) (`C1–C3`)
-
-| Matchup (`C1–C3`, `/300` max) | Objective (`/120`) | Blind Visual (`/180`) | Combined (`/300`) | Blind Wins |
-|---|---:|---:|---:|---|
-| **Opus 5.5: Arm A′ (Generic Loop) vs Skill v2.0** | 103.04 vs **119.92 (+16.88)** | 133.2 vs **153.6 (+20.4)** | 236.24 vs **273.52 (+37.28)** | **3/3 (100% Sweep)** |
-| **Sonnet 5.5: Baseline vs Skill v2.0**\* | 103.72 vs **118.90 (+15.19)** | **157.2** vs 152.4 (−4.8) | 260.92 vs **271.30 (+10.39)** | 1/3 visual · **3/3 obj · 2/3 total** |
-
-*\*Wave-3 `sonnet_baseline` and `arm_a_prime` had root `AGENTS.md` auto-loaded by the harness (Blender 5.x API rules, no skill/tools); see [evals/RESULTS.md](evals/RESULTS.md) for full breakdown.*
-
-| Pocket Synth (Baseline vs Skill v2.0) | Dotted Pitcher + UV Swap (Arm A′ vs Skill) | Blue-Hour Pavilion (Baseline vs Skill v2.0) |
+| Blue-Hour Pavilion (Sonnet v3 Lacy Pines) | Unseen C7 Espresso Glass (**Skill Wins**) | Unseen C10 Newton's Cradle (**Skill Wins**) |
 |---|---|---|
-| ![C1](gallery/eval_c1_pocket_synth.png) | ![C2 Arm A'](gallery/eval_aprime_c2_dotted_pitcher.png) | ![C3](gallery/eval_c3_blue_hour_pavilion.png) |
+| ![C3 Sonnet](gallery/eval_sonnet_c3_blue_hour_pavilion.png) | ![C7](gallery/eval_c7_espresso_glass.png) | ![C10](gallery/eval_c10_kinetic_pendulum.png) |
 
 ---
 
@@ -153,8 +141,8 @@ blenduh/
 ├── scripts/generate_adapters.py     # Syncs adapters & checks SKILL.md against live toolkit
 ├── research/                        # 14 empirically verified Blender 5.3.1 research reports + design blueprint
 ├── tests/                           # 14 live Blender 5.3.1 test suites (2,090 checks, 0 warnings)
-├── evals/                           # Frozen 5-challenge harness, independent metrics v1.1.0 & RESULTS.md
-└── gallery/                         # Verified tool outputs & side-by-side v2.0 eval comparisons
+├── evals/                           # Frozen 10-challenge harness (C1–C10), independent metrics v2.0.0 & RESULTS.md
+└── gallery/                         # Verified tool outputs & side-by-side v3.0 eval comparisons
 ```
 
 ## License
