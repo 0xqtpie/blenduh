@@ -1022,6 +1022,11 @@ def _hero_small_issue(any_hero, border, frac, h_frac, w_frac, hero_max_dim):
     }
 
 
+# A hero whose p50 is below min_p50_lum but whose p95 (highlights / rim / glow) reaches this
+# is a legitimate low-key subject: WARN IMG_LOW_KEY instead of FAIL IMG_SUBJECT_DARK.
+LOW_KEY_MIN_P95 = 0.24
+
+
 def analyze_render_image(image_path, hero_mask=None, min_p50_lum: float = 0.14,
                          max_p50_lum: float = 0.72, max_clipped_pct: float = 3.5,
                          max_crushed_pct: float = 15.0, allow_edge_touch: bool = False, *,
@@ -1040,9 +1045,13 @@ def analyze_render_image(image_path, hero_mask=None, min_p50_lum: float = 0.14,
     architecture / environments are exempt: FAIL when max(h, w) span < 0.30 and area < 4.5 %,
     WARN when < 0.36 and < 6 %. It replaces the softer ``IMG_HERO_TOO_SMALL`` band it covers.
 
-    Codes: IMG_SUBJECT_DARK, IMG_SUBJECT_BRIGHT, IMG_HIGHLIGHTS_CLIPPED, IMG_HERO_CROPPED,
-    IMG_HERO_SMALL, IMG_HERO_TOO_SMALL, IMG_LOW_CONTRAST, IMG_FLAT_SILHOUETTE (+ IMG_BLANK,
-    IMG_SHADOWS_CRUSHED, IMG_SATURATED_HIGHLIGHTS).
+    ``IMG_SUBJECT_DARK`` FAILs only a genuinely unlit subject: p50 < 0.025, or p50 <
+    ``min_p50_lum`` with p95 < 0.24. A dark hero whose highlights / rim / glow read
+    (p95 >= 0.24) is a legitimate low-key subject -> non-blocking WARN ``IMG_LOW_KEY``.
+
+    Codes: IMG_SUBJECT_DARK, IMG_LOW_KEY, IMG_SUBJECT_BRIGHT, IMG_HIGHLIGHTS_CLIPPED,
+    IMG_HERO_CROPPED, IMG_HERO_SMALL, IMG_HERO_TOO_SMALL, IMG_LOW_CONTRAST, IMG_FLAT_SILHOUETTE
+    (+ IMG_BLANK, IMG_SHADOWS_CRUSHED, IMG_SATURATED_HIGHLIGHTS).
     """
     if hero_mask is None and hero_mask_path is not None:
         hero_mask = hero_mask_path
@@ -1082,7 +1091,7 @@ def analyze_render_image(image_path, hero_mask=None, min_p50_lum: float = 0.14,
     fails, warns = [], []
 
     mask = _load_mask(hero_mask)
-    subject_p50, subject_name = p50, "frame"
+    subject_p50, subject_p95, subject_name = p50, p95, "frame"
     if mask is not None:
         mh, mw = mask.shape[:2]
         m_bin = mask > 0.5
@@ -1133,7 +1142,7 @@ def analyze_render_image(image_path, hero_mask=None, min_p50_lum: float = 0.14,
                           "message": "hero touches the frame border",
                           "fix": "B.frame(cam, fill_ratio<=0.8) or allow_edge_touch=True if intended"})
         if any_hero:
-            subject_p50, subject_name = hp50, "HERO"
+            subject_p50, subject_p95, subject_name = hp50, hp95, "HERO"
             if abs(sep) < 0.06:
                 warns.append({"code": "IMG_FLAT_SILHOUETTE", "value": _r(sep, 3), "limit": "|sep| >= 0.06",
                               "message": f"hero p50 {hp50:.2f} vs bg {bp50:.2f}: subject merges with background",
@@ -1142,12 +1151,21 @@ def analyze_render_image(image_path, hero_mask=None, min_p50_lum: float = 0.14,
     if float(lum.std()) < 0.004 and (mask is None or not mask.any()):
         fails.append({"code": "IMG_BLANK", "value": _r(float(lum.std()), 5), "limit": "> 0.004",
                       "message": "image is a flat single value", "fix": "check camera, lights and hide_render"})
-    if subject_p50 < min_p50_lum:
+    stats["subject_p95_lum"] = _r(subject_p95)
+    if subject_p50 < 0.025 or (subject_p50 < min_p50_lum and subject_p95 < LOW_KEY_MIN_P95):
+        # Genuinely unlit: neither midtones nor highlights / rim / emissive edges read.
         st = _stops(subject_p50, 0.40)
         fails.append({"code": "IMG_SUBJECT_DARK", "value": _r(subject_p50, 3),
-                      "limit": f"{min_p50_lum}..{max_p50_lum}",
-                      "message": f"{subject_name} p50 lum {subject_p50:.2f} (want {min_p50_lum:.2f}..{max_p50_lum:.2f})",
+                      "limit": f"{min_p50_lum}..{max_p50_lum} (or p95 >= {LOW_KEY_MIN_P95})",
+                      "message": f"{subject_name} p50 lum {subject_p50:.2f}, p95 {subject_p95:.2f} "
+                                 f"(want {min_p50_lum:.2f}..{max_p50_lum:.2f})",
                       "fix": f"increase key light +{st:.1f} stops (or view exposure +{st:.1f})"})
+    elif subject_p50 < min_p50_lum:
+        # Legitimate low-key hero (black glass, dark jade, espresso): highlights read.
+        warns.append({"code": "IMG_LOW_KEY", "value": _r(subject_p50, 3),
+                      "limit": f"p50 >= {min_p50_lum} or p95 >= {LOW_KEY_MIN_P95}",
+                      "message": f"{subject_name} low-key (p50 {subject_p50:.2f}, p95 {subject_p95:.2f})",
+                      "fix": "OK if intentionally dark/moody; otherwise lift key light slightly"})
     elif subject_p50 > max_p50_lum:
         st = _stops(subject_p50, 0.45)
         fails.append({"code": "IMG_SUBJECT_BRIGHT", "value": _r(subject_p50, 3),

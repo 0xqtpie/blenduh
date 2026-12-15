@@ -120,7 +120,7 @@ An undersized probe still leaked; one slightly larger than the room matched Cycl
 ## 7. Exposure calibration loop
 
 1. Rig with ratios (`light_rig`), then `B.render(out, quality="draft")`. It runs `analyze_render_image`.
-2. `IMG_SUBJECT_DARK` / `IMG_SUBJECT_BRIGHT`: move `exposure_offset` (±0.5–1.5 EV). `IMG_HIGHLIGHTS_CLIPPED`: lower emissives or exposure. `IMG_LOW_CONTRAST`: dim the world or dome, raise `key_fill_stops`.
+2. `IMG_SUBJECT_DARK` / `IMG_SUBJECT_BRIGHT`: move `exposure_offset` (±0.5–1.5 EV). `IMG_LOW_KEY` (WARN) on a dark hero whose highlights read is fine for black glass, dark jade or a moody scene — leave it. `IMG_HIGHLIGHTS_CLIPPED`: lower emissives or exposure. `IMG_LOW_CONTRAST`: dim the world or dome, raise `key_fill_stops`.
 3. Only then adjust individual lights.
 
 | Archetype | Display p50 target | Clipped max | Note |

@@ -17,8 +17,9 @@ Conventions (one convention, no auto-detection):
   or display-space RGB(A) tuples — floats ``0..1`` or ints ``0..255``. ``None`` = skip.
   Canvas pixels are sRGB-encoded; Blender converts them to linear when sampling.
 
-Every primitive is anti-aliased from an analytic signed distance (or exact pixel-area
-coverage for the bitmap font) and returns the canvas, so calls chain::
+Every primitive is anti-aliased from an analytic signed distance (vector TrueType text: 4x4
+supersampled glyph outlines from Blender's font engine; exact pixel-area coverage for the
+dot-matrix font) and returns the canvas, so calls chain::
 
     cv = (decal_canvas(1280, 480, bg=None)
           .rounded_rect(0.04, 0.1, 0.3, 0.8, radius=0.03, stroke="#e6e8ec")
@@ -149,6 +150,206 @@ def _glyph_segments(g: np.ndarray):
     segs += [((c + 0.5, r + 0.5),) * 2 for r in range(rows) for c in range(cols)
              if g[r, c] and (c + 0.5, r + 0.5) not in ends]  # isolated dots
     return segs
+
+
+# ---------------------------------------------------------------------------
+# Vector TrueType text (Blender's own font engine -> numpy scanline rasterizer)
+# ---------------------------------------------------------------------------
+
+# Fonts Blender 5.x ships in ``datafiles/fonts`` (verified loadable via bpy.data.fonts.load).
+_VECTOR_FONTS = {"sans": "Inter.woff2", "mono": "DejaVuSansMono.woff2"}
+_TEXT_FONTS = ("sans", "mono", "stroke")
+_TEXT_SS = 4                  # 4x4 supersampled coverage per pixel
+_BEZ_STEPS = 12               # samples per Bezier segment (== curve resolution_u 12)
+_GLYPH_CACHE: dict = {}       # font_path -> {"cap": cap height, "g": {ch: (polys, advance)}}
+_FONT_FAIL: set = set()       # font paths that failed to load (fall back to stroke)
+
+
+def _vector_font_path(font):
+    """Resolve ``font`` (``'sans'`` / ``'mono'`` / file path) to a font file, ``""`` for
+    Blender's built-in font, or ``None`` for the stroke renderer."""
+    if font is None:
+        font = "sans"
+    if not isinstance(font, (str, os.PathLike)):
+        raise ValueError(f"font must be 'sans', 'mono', 'stroke' or a font file path, got {font!r}")
+    key = os.fspath(font)
+    if key.lower() == "stroke" or bpy is None:
+        return None
+    if key.lower() in _VECTOR_FONTS:
+        try:
+            d = bpy.utils.system_resource("DATAFILES", path="fonts")
+        except Exception:  # noqa: BLE001 - odd builds: use the built-in font
+            d = None
+        p = os.path.join(d, _VECTOR_FONTS[key.lower()]) if d else ""
+        return p if p and os.path.isfile(p) else ""
+    p = os.path.abspath(os.path.expanduser(key))
+    if not os.path.isfile(p):
+        raise ValueError(f"font must be 'sans', 'mono', 'stroke' or an existing font file, got {font!r}")
+    return p
+
+
+def _sample_splines(curve):
+    """Closed outline polygons (font units, y up) from a converted text curve."""
+    polys = []
+    t = np.linspace(0.0, 1.0, _BEZ_STEPS, endpoint=False)[:, None]
+    b0, b1, b2, b3 = (1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t ** 2, t ** 3
+    for sp in curve.splines:
+        if sp.type == "BEZIER":
+            n = len(sp.bezier_points)
+            if n < 2:
+                continue
+            co, hl, hr = (np.empty(n * 3, np.float64) for _ in range(3))
+            sp.bezier_points.foreach_get("co", co)
+            sp.bezier_points.foreach_get("handle_left", hl)
+            sp.bezier_points.foreach_get("handle_right", hr)
+            co, hl, hr = (a.reshape(n, 3)[:, :2] for a in (co, hl, hr))
+            p0, p1, p2, p3 = co, hr, np.roll(hl, -1, axis=0), np.roll(co, -1, axis=0)
+            pts = (b0[None] * p0[:, None] + b1[None] * p1[:, None]
+                   + b2[None] * p2[:, None] + b3[None] * p3[:, None]).reshape(-1, 2)
+        else:
+            n = len(sp.points)
+            if n < 3:
+                continue
+            co = np.empty(n * 4, np.float64)
+            sp.points.foreach_get("co", co)
+            pts = co.reshape(n, 4)[:, :2]
+        polys.append(pts)
+    return polys
+
+
+def _font_glyphs(path: str, chars) -> dict:
+    """Per-glyph outline polygons + advances for ``chars`` (font units, y up, pen at 0).
+
+    Blender's text engine applies no pair kerning (verified: ``AV`` advances exactly like
+    ``AH``), so per-glyph layout reproduces its line layout exactly. Unseen glyphs are
+    converted in ONE temporary FONT curve (one glyph per line, each followed by a reference
+    ``H`` whose left edge gives the advance) via ``Object.to_curve``; every temporary
+    datablock (object, curve, any font loaded) is deleted before returning, leaving
+    ``bpy.data`` exactly as found. Glyphs are cached per font for the session.
+    """
+    entry = _GLYPH_CACHE.setdefault(path, {"g": {}})
+    missing = sorted({ch for ch in chars if ch not in entry["g"] and ch not in "\n\r"})
+    if not missing and "cap" in entry:
+        return entry
+    pitch = 3.0
+    fonts_before = set(bpy.data.fonts)
+    cu = ob = None
+    try:
+        cu = bpy.data.curves.new("_BlenduhDecalText", type="FONT")
+        if path:
+            cu.font = bpy.data.fonts.load(path, check_existing=True)
+        cu.body = "H\n" + "\n".join(ch + "H" for ch in missing)
+        cu.size = 1.0
+        cu.space_line = pitch
+        cu.resolution_u = _BEZ_STEPS
+        ob = bpy.data.objects.new("_BlenduhDecalText", cu)
+        conv = ob.to_curve(bpy.context.view_layer.depsgraph)
+        try:
+            polys = _sample_splines(conv)
+        finally:
+            ob.to_curve_clear()
+    finally:
+        if ob is not None:
+            bpy.data.objects.remove(ob, do_unlink=True)
+        if cu is not None:
+            bpy.data.curves.remove(cu, do_unlink=True)
+        for fnt in [f for f in bpy.data.fonts if f not in fonts_before]:
+            bpy.data.fonts.remove(fnt, do_unlink=True)   # ours alone: Bfont default + loaded file
+    lines = [[] for _ in range(len(missing) + 1)]
+    for p in polys:            # splines come out in character order, one glyph per line
+        li = int(round(-0.5 * (p[:, 1].min() + p[:, 1].max()) / pitch))
+        if 0 <= li < len(lines):
+            lines[li].append(p + np.array([0.0, li * pitch]))
+    ref = lines[0]
+    if not ref:
+        raise RuntimeError(f"font {path or '<builtin>'} produced no outline for 'H'")
+    n_ref = len(ref)
+    lsb = min(float(p[:, 0].min()) for p in ref)
+    entry["cap"] = max(float(p[:, 1].max()) for p in ref)
+    for ch, lp in zip(missing, lines[1:]):
+        if len(lp) < n_ref:
+            raise RuntimeError(f"glyph {ch!r}: reference outline missing")
+        h_x0 = min(float(p[:, 0].min()) for p in lp[-n_ref:])
+        entry["g"][ch] = (lp[:-n_ref], h_x0 - lsb)
+    return entry
+
+
+def _warm_glyphs(font, chars) -> None:
+    """Convert every glyph of ``chars`` in one batch (one Blender call instead of one per
+    label); silently a no-op outside Blender / for the stroke font."""
+    path = _vector_font_path(font)
+    if path is None or path in _FONT_FAIL or not chars:
+        return
+    try:
+        _font_glyphs(path, chars)
+    except Exception:  # noqa: BLE001 - text() falls back to the stroke font itself
+        _FONT_FAIL.add(path)
+
+
+def _vector_layout(path, lines, s, letter_spacing):
+    """Per-line ``(polys, ink_x0, ink_x1)`` (font units) + px-per-unit ``k`` for cap 7*s.
+
+    ``letter_spacing`` keeps the stroke font's meaning (cells of ``s`` px; 1 = the font's
+    natural spacing): each extra cell adds ``s`` px after every glyph, like Blender's
+    ``space_character`` tracking.
+    """
+    entry = _font_glyphs(path, "".join(lines))
+    k = 7.0 * s / entry["cap"]
+    extra = (float(letter_spacing) - 1.0) * s / k
+    out = []
+    for ln in lines:
+        pen, polys = 0.0, []
+        for ch in ln.rstrip("\r"):
+            gpolys, adv = entry["g"][ch]
+            polys.extend(p + np.array([pen, 0.0]) for p in gpolys)
+            pen += adv + extra
+        if polys:
+            xs = np.concatenate([p[:, 0] for p in polys])
+            out.append((polys, float(xs.min()), float(xs.max())))
+        else:
+            out.append(([], 0.0, 0.0))
+    return out, k
+
+
+def _poly_coverage(polys_px, x0: int, y0: int, w: int, h: int, ss: int = _TEXT_SS, grow: float = 0.0):
+    """Non-zero-winding fill of closed px polygons inside window ``[x0, x0+w) x [y0, y0+h)``,
+    ``ss x ss`` supersampled; ``grow`` (px) dilates (> 0) or erodes (< 0) the shape."""
+    Hs, Ws = h * ss, w * ss
+    A = np.concatenate([p for p in polys_px], axis=0)
+    B = np.concatenate([np.roll(p, -1, axis=0) for p in polys_px], axis=0)
+    ax, ay = (A[:, 0] - x0) * ss, (A[:, 1] - y0) * ss
+    bx, by = (B[:, 0] - x0) * ss, (B[:, 1] - y0) * ss
+    keep = ay != by
+    ax, ay, bx, by = ax[keep], ay[keep], bx[keep], by[keep]
+    r0 = np.clip(np.ceil(np.minimum(ay, by) - 0.5), 0, Hs).astype(np.int64)
+    r1 = np.clip(np.ceil(np.maximum(ay, by) - 0.5), 0, Hs).astype(np.int64)
+    cnt = np.maximum(r1 - r0, 0)
+    tot = int(cnt.sum())
+    inside = np.zeros((Hs, Ws), dtype=bool)
+    if tot:
+        idx = np.repeat(np.arange(len(cnt)), cnt)
+        rows = r0[idx] + (np.arange(tot) - np.repeat(np.cumsum(cnt) - cnt, cnt))
+        yc = rows + 0.5
+        xc = ax[idx] + (yc - ay[idx]) / (by[idx] - ay[idx]) * (bx[idx] - ax[idx])
+        cols = np.clip(np.floor(xc - 0.5).astype(np.int64) + 1, 0, Ws)
+        wdir = np.where(by > ay, 1.0, -1.0)[idx]
+        diff = np.bincount(rows * (Ws + 1) + cols, weights=wdir, minlength=Hs * (Ws + 1))
+        wind = np.cumsum(diff.reshape(Hs, Ws + 1)[:, :Ws], axis=1)
+        inside = np.abs(wind) > 0.5
+    rad = float(grow) * ss
+    if abs(rad) >= 0.5:
+        r = int(round(abs(rad)))
+        src = inside if rad > 0 else ~inside
+        out = src.copy()
+        for dy in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                if dx * dx + dy * dy > rad * rad or (dx == 0 and dy == 0):
+                    continue
+                ys0, ys1 = max(0, dy), Hs + min(0, dy)
+                xs0, xs1 = max(0, dx), Ws + min(0, dx)
+                out[ys0:ys1, xs0:xs1] |= src[ys0 - dy:ys1 - dy, xs0 - dx:xs1 - dx]
+        inside = out if rad > 0 else ~out
+    return inside.reshape(h, ss, w, ss).mean(axis=(1, 3), dtype=np.float32)
 
 
 # ---------------------------------------------------------------------------
@@ -399,6 +600,7 @@ class DecalCanvas:
         for (col, wd), segs in groups.items():
             self._stroke_segments(segs, col, wd)
         if labels is not None:
+            _warm_glyphs("sans", "".join(str(lab) for lab in labels if lab is not None))
             lr = r0 + max_len + 6.0 * float(label_scale)
             for i, (a, lab) in enumerate(zip(angs, labels)):
                 if lab is None or str(lab) == "":
@@ -591,37 +793,67 @@ class DecalCanvas:
     # -- text ---------------------------------------------------------------------------
     @staticmethod
     def text_size(text: str, scale: float = 2.0, letter_spacing: float = 1, bold: bool = False,
-                  style: str = "smooth") -> tuple:
-        """Pixel ``(w, h)`` of ``text`` (multi-line aware) for the given font settings."""
+                  style: str = "smooth", font="sans") -> tuple:
+        """Pixel ``(w, h)`` of ``text`` (multi-line aware) for the given font settings. Width is
+        the ink width for vector fonts; height is always ``7*scale`` per line + ``2*scale`` gaps."""
         lines = str(text).split("\n")
+        s = float(scale)
+        h = (len(lines) * _GLYPH_H + (len(lines) - 1) * 2) * s
+        path = None if str(style).lower() == "pixel" else _vector_font_path(font)
+        if path is not None and path not in _FONT_FAIL:
+            try:
+                lay, k = _vector_layout(path, lines, s, letter_spacing)
+                return max(((x1 - x0) * k for _p, x0, x1 in lay), default=0.0), h
+            except Exception:  # noqa: BLE001 - unreadable font: stroke fallback
+                _FONT_FAIL.add(path)
         gw = _GLYPH_W + (1 if bold and style == "pixel" else 0)
         cells = max((len(ln) * gw + max(len(ln) - 1, 0) * float(letter_spacing) for ln in lines), default=0)
-        return cells * float(scale), (len(lines) * _GLYPH_H + (len(lines) - 1) * 2) * float(scale)
+        return cells * s, h
 
     def text(self, x, y, text, color="#ffffff", scale: float = 2.0, align: str = "left",
              valign: str = "top", bg=None, letter_spacing: float = 1, bold: bool = False,
-             style: str = "smooth", norm=None):
-        """Anti-aliased text in the built-in 5x7 font, anchored at ``(x, y)``.
+             style: str = "smooth", norm=None, font="sans", weight=None, size=None):
+        """Anti-aliased text anchored at ``(x, y)``; cap height = ``7 x scale`` px.
 
-        ``scale`` = pixels per font cell (floats allowed; cap height = 7 x scale).
+        ``font="sans"`` (default) renders real vector TrueType glyphs (Inter, shipped with
+        Blender) through Blender's font engine, scanline-filled with 4x4 supersampled AA:
+        razor-sharp engraving / silk-screen lettering, true lowercase and kerning. ``"mono"``
+        = DejaVu Sans Mono; a ``.ttf`` / ``.otf`` / ``.woff2`` path uses that font;
+        ``"stroke"`` = the legacy 5x7 geometric stroke font (uppercase only). No temporary
+        datablock survives the call. Outside Blender, or if a font fails to load, text falls
+        back to the stroke font. ``style="pixel"`` always uses the exact dot-matrix cells
+        (OLED/LCD look; crisp at integer scales).
+
         ``align`` ``left|center|right`` and ``valign`` ``top|middle|bottom`` pick which point of
-        the text box sits on ``(x, y)``. ``style="smooth"`` (default) strokes each glyph's
-        centre-lines as round capsules (true diagonals, silk-screen look); ``style="pixel"``
-        renders the exact dot-matrix cells with exact-area anti-aliasing (OLED/LCD look;
-        pixel-snapped and perfectly crisp at integer scales). ``letter_spacing`` in cells,
-        ``bold`` thickens strokes, ``bg`` draws a rounded pill behind the text. Lowercase is
-        drawn as uppercase; unknown characters as ``?``.
+        the text box (ink width x ``7*scale``) sits on ``(x, y)``. ``letter_spacing`` in cells
+        of ``scale`` px (1 = natural spacing; 3 = 2 extra cells per gap). ``bold`` (or
+        ``weight`` 0.6..2.5, 1 = regular, bold = 1.6) thickens strokes; ``bg`` draws a rounded
+        pill behind the text. ``size`` (optional) sets the cap height directly — a fraction of
+        the canvas height when normalized, else px — and overrides ``scale``.
         """
         style = str(style).lower()
         if style not in ("smooth", "pixel"):
             raise ValueError("text style must be 'smooth' or 'pixel'")
         if align not in ("left", "center", "right") or valign not in ("top", "middle", "bottom"):
             raise ValueError("align must be left|center|right and valign top|middle|bottom")
+        if size is not None:
+            scale = (float(size) * self.height if self._n(norm) else float(size)) / 7.0
         s = float(scale)
         if s <= 0:
             raise ValueError("text scale must be > 0")
+        wt = (1.6 if bold else 1.0) if weight is None else float(weight)
+        if not 0.3 <= wt <= 3.0:
+            raise ValueError("text weight must be within 0.3..3.0 (1 = regular, 1.6 = bold)")
+        path = None if style == "pixel" else _vector_font_path(font)
+        if path is not None and path not in _FONT_FAIL:
+            try:
+                return self._text_vector(x, y, text, color, s, align, valign, bg, letter_spacing,
+                                         wt, path, norm)
+            except Exception:  # noqa: BLE001 - unreadable font: stroke fallback below
+                _FONT_FAIL.add(path)
+        bold = bool(bold) or wt > 1.2
         px, py = self._pt(x, y, norm)
-        tw, th = self.text_size(text, s, letter_spacing, bold, style)
+        tw, th = self.text_size(text, s, letter_spacing, bold, style, font="stroke")
         x0 = px - {"left": 0.0, "center": 0.5, "right": 1.0}[align] * tw
         y0 = py - {"top": 0.0, "middle": 0.5, "bottom": 1.0}[valign] * th
         if style == "pixel" and abs(s - round(s)) < 1e-9:
@@ -648,6 +880,41 @@ class DecalCanvas:
                     segs.append(((gx + ax * s, ly + ay * s), (gx + bx_ * s, ly + by_ * s)))
         if segs:
             self._stroke_segments(segs, color, s * (1.3 if bold else 0.92))
+        return self
+
+    def _text_vector(self, x, y, text, color, s, align, valign, bg, letter_spacing, wt, path, norm):
+        """Vector-font path of :meth:`text`: Blender glyph outlines -> supersampled fill."""
+        lines = str(text).split("\n")
+        lay, k = _vector_layout(path, lines, s, letter_spacing)
+        tw = max(((x1 - x0) * k for _p, x0, x1 in lay), default=0.0)
+        th = (len(lines) * _GLYPH_H + (len(lines) - 1) * 2) * s
+        px, py = self._pt(x, y, norm)
+        bx0 = px - {"left": 0.0, "center": 0.5, "right": 1.0}[align] * tw
+        by0 = py - {"top": 0.0, "middle": 0.5, "bottom": 1.0}[valign] * th
+        if bg is not None:
+            pad = 2.0 * s
+            self.rounded_rect(bx0 - pad, by0 - pad, tw + 2 * pad, th + 2 * pad, radius=1.5 * s, fill=bg, norm=False)
+        polys_px = []
+        for li, (polys, ix0, ix1) in enumerate(lay):
+            if not polys:
+                continue
+            lx = bx0 + {"left": 0.0, "center": 0.5, "right": 1.0}[align] * (tw - (ix1 - ix0) * k)
+            base = by0 + li * (_GLYPH_H + 2) * s + _GLYPH_H * s       # baseline: cap top at line top
+            for p in polys:
+                polys_px.append(np.column_stack((lx + (p[:, 0] - ix0) * k, base - p[:, 1] * k)))
+        if not polys_px:
+            return self
+        grow = (wt - 1.0) * 0.5 * s
+        pad = abs(grow) + 2.0
+        allp = np.concatenate(polys_px, axis=0)
+        wx0 = max(0, int(math.floor(allp[:, 0].min() - pad)))
+        wy0 = max(0, int(math.floor(allp[:, 1].min() - pad)))
+        wx1 = min(self.width, int(math.ceil(allp[:, 0].max() + pad)))
+        wy1 = min(self.height, int(math.ceil(allp[:, 1].max() + pad)))
+        if wx1 <= wx0 or wy1 <= wy0:
+            return self
+        cov = _poly_coverage(polys_px, wx0, wy0, wx1 - wx0, wy1 - wy0, grow=grow)
+        self._blend((slice(wy0, wy1), slice(wx0, wx1)), cov, _rgba(color))
         return self
 
     def _text_line_pixel(self, ln, lx, ly, s, adv, bold, color):

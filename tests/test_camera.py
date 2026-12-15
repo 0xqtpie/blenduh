@@ -391,6 +391,39 @@ with warnings.catch_warnings(record=True) as caught:
           and s["hero_bg_separation"] > 0.2 and s["hero_touches_border"] is False)
     dark = B.analyze_render_image(synth("dark", 2, 20, 10, 30), hero_mask=hero_m)
     check("IMG_SUBJECT_DARK", "IMG_SUBJECT_DARK" in codes(dark), dark["fails"][0].get("fix", ""))
+    check("truly unlit frame: FAIL IMG_SUBJECT_DARK, not the low-key WARN",
+          not dark["ok"] and "IMG_LOW_KEY" not in codes(dark, "warns")
+          and dark["stats"]["hero_p95_lum"] < 0.24, f"p95={dark['stats']['hero_p95_lum']}")
+
+    def hot_strip(img):  # ~7 % of the hero blown white: p95 reads, but the body is pitch black
+        img[60:72, 120:190] = 255
+    pitch = B.analyze_render_image(synth("pitch", 0, 6, 0, 8, hot_strip), hero_mask=hero_m)
+    check("pitch-black hero (p50 < 0.025) FAILs even when p95 reads",
+          "IMG_SUBJECT_DARK" in codes(pitch) and pitch["stats"]["hero_p95_lum"] >= 0.24,
+          f"p50={pitch['stats']['hero_p50_lum']} p95={pitch['stats']['hero_p95_lum']}")
+
+    # v3.1: a glossy black sphere, rim/softbox-lit: dark body (p50 < 0.14), bright rim (p95 >= 0.28)
+    rr = np.hypot((xx - 160) / 50.0, (yy - 90) / 50.0)
+    sph_m = (rr < 1.0).astype(np.float32)
+    sph = np.full((H, W), 14.0, np.float32)                       # dark gallery backdrop
+    obs_body = 12.0 + 18.0 * np.clip(1.0 - rr, 0, 1)              # obsidian body ~0.05..0.12
+    obs_rim = np.clip((rr - 0.80) / 0.20, 0, 1) * 200.0           # bright rim ring (outer 20 %)
+    obs_cap = np.where(np.hypot((xx - 140) / 14.0, (yy - 68) / 8.0) < 1.0, 230.0, 0.0)  # small spec cap
+    sph = np.where(sph_m > 0.5, np.maximum(obs_body + obs_rim, obs_cap), sph)
+    sph_img = np.repeat(np.clip(np.rint(sph), 0, 255).astype(np.uint8)[..., None], 3, axis=2)
+    sph_path = C.save_rgba_u8_png(sph_img, os.path.join(OUT, "synth_lowkey_sphere.png"))
+    lowkey = B.analyze_render_image(sph_path, hero_mask=sph_m)
+    ls = lowkey["stats"]
+    check("low-key glossy sphere: p50 < 0.14, p95 >= 0.28 (fixture)",
+          ls["hero_p50_lum"] < 0.14 and ls["hero_p95_lum"] >= 0.28, f"p50={ls['hero_p50_lum']} p95={ls['hero_p95_lum']}")
+    check("low-key glossy sphere -> WARN IMG_LOW_KEY, 0 FAIL (deliverable)",
+          lowkey["ok"] and not lowkey["fails"] and "IMG_LOW_KEY" in codes(lowkey, "warns"),
+          f"fails={codes(lowkey)} warns={codes(lowkey, 'warns')}")
+    lk = next((w for w in lowkey["warns"] if w["code"] == "IMG_LOW_KEY"), {})
+    check("IMG_LOW_KEY message / fix wording",
+          lk.get("message", "").startswith("HERO low-key (p50 ") and "p95 " in lk.get("message", "")
+          and lk.get("fix") == "OK if intentionally dark/moody; otherwise lift key light slightly", lk.get("message", ""))
+    check("subject_p95_lum recorded", "subject_p95_lum" in ls and abs(ls["subject_p95_lum"] - ls["hero_p95_lum"]) < 1e-9)
     bright = B.analyze_render_image(synth("bright", 150, 200, 225, 250), hero_mask=hero_m)
     check("IMG_SUBJECT_BRIGHT", "IMG_SUBJECT_BRIGHT" in codes(bright))
 

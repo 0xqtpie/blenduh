@@ -334,20 +334,21 @@ with warnings.catch_warnings(record=True) as caught:
     check("dot_grid deterministic", np.array_equal(alpha(cv2), a))
 
     # ------------------------------------------------------------------------------------
-    print("== 9. text (5x7 font, smooth & pixel styles, alignment)")
+    print("== 9. text: legacy 5x7 stroke font (font='stroke'), pixel style, alignment")
     TW, TH = 800, 200
     for align in ("left", "center", "right"):
         for valign in ("top", "middle", "bottom"):
-            a = alpha(G.decal_canvas(TW, TH).text(0.5, 0.5, "HELLO", scale=4, align=align, valign=valign))
+            a = alpha(G.decal_canvas(TW, TH).text(0.5, 0.5, "HELLO", scale=4, align=align, valign=valign,
+                                                  font="stroke"))
             x0, x1, y0, y1 = ink_bbox(a, 0.3)
             want_x = {"left": (400, 400 + 116), "center": (400 - 58, 400 + 58), "right": (400 - 116, 400)}[align]
             want_y = {"top": (100, 128), "middle": (86, 114), "bottom": (72, 100)}[valign]
             ok = (abs(x0 - want_x[0]) <= 1 and abs(x1 - want_x[1]) <= 1
                   and abs(y0 - want_y[0]) <= 1 and abs(y1 - want_y[1]) <= 1)
-            check(f"text align={align} valign={valign} anchors exactly", ok,
+            check(f"stroke text align={align} valign={valign} anchors exactly", ok,
                   f"ink x {x0}..{x1} y {y0}..{y1} want {want_x} {want_y}")
-    w, h = G.DecalCanvas.text_size("HELLO", scale=4)
-    check("text_size(HELLO, 4) = (116, 28)", (w, h) == (116.0, 28.0), str((w, h)))
+    w, h = G.DecalCanvas.text_size("HELLO", scale=4, font="stroke")
+    check("text_size(HELLO, 4, font='stroke') = (116, 28)", (w, h) == (116.0, 28.0), str((w, h)))
     a = alpha(G.decal_canvas(TW, TH).text(10, 10, "A/X 42", scale=3, style="pixel", norm=False))
     uniq = np.unique(np.round(a, 4))
     check("pixel style at integer scale: perfectly crisp (alpha only 0 or 1)", set(uniq.tolist()) <= {0.0, 1.0},
@@ -356,22 +357,151 @@ with warnings.catch_warnings(record=True) as caught:
     check("pixel style at fractional scale: exact-area AA (partials, total = lit cells x s^2)",
           abs(a.sum() - G._glyph("A").sum() * 2.5 ** 2) < 1e-3 and ((a > 0.01) & (a < 0.99)).any(),
           f"{a.sum():.3f}")
-    a_s = alpha(G.decal_canvas(TW, TH).text(10, 10, "AVWX/", scale=4, norm=False))
-    check("smooth style: anti-aliased diagonals", ((a_s > 0.05) & (a_s < 0.95)).sum() > 100)
-    a_b = alpha(G.decal_canvas(TW, TH).text(10, 10, "AVWX/", scale=4, bold=True, norm=False))
-    check("bold carries more ink than regular", a_b.sum() > 1.2 * a_s.sum(), f"{a_b.sum():.0f} vs {a_s.sum():.0f}")
-    check("lowercase renders as uppercase", np.array_equal(
-        alpha(G.decal_canvas(200, 40).text(2, 2, "cutoff", norm=False)),
-        alpha(G.decal_canvas(200, 40).text(2, 2, "CUTOFF", norm=False))))
-    a1 = alpha(G.decal_canvas(TW, TH).text(10, 10, "AB", scale=2, letter_spacing=1, norm=False))
-    a3 = alpha(G.decal_canvas(TW, TH).text(10, 10, "AB", scale=2, letter_spacing=3, norm=False))
-    check("letter_spacing widens the run by 2 cells", ink_bbox(a3, 0.3)[1] - ink_bbox(a1, 0.3)[1] == 4)
-    a = alpha(G.decal_canvas(TW, TH).text(10, 10, "AB\nCD", scale=2, norm=False))
-    check("multi-line text: 2 lines = 7+2+7 cells tall", ink_bbox(a, 0.3)[3] - ink_bbox(a, 0.3)[2] == 32)
+    check("style='pixel' ignores font= (dot matrix stays the OLED look)", np.array_equal(
+        alpha(G.decal_canvas(TW, TH).text(10, 10, "OSC 1", scale=3, style="pixel", norm=False)),
+        alpha(G.decal_canvas(TW, TH).text(10, 10, "OSC 1", scale=3, style="pixel", font="stroke", norm=False))))
+    a_s = alpha(G.decal_canvas(TW, TH).text(10, 10, "AVWX/", scale=4, font="stroke", norm=False))
+    check("stroke font: anti-aliased diagonals", ((a_s > 0.05) & (a_s < 0.95)).sum() > 100)
+    a_b = alpha(G.decal_canvas(TW, TH).text(10, 10, "AVWX/", scale=4, bold=True, font="stroke", norm=False))
+    check("stroke bold carries more ink than regular", a_b.sum() > 1.2 * a_s.sum(), f"{a_b.sum():.0f} vs {a_s.sum():.0f}")
+    check("stroke font: lowercase renders as uppercase", np.array_equal(
+        alpha(G.decal_canvas(200, 40).text(2, 2, "cutoff", font="stroke", norm=False)),
+        alpha(G.decal_canvas(200, 40).text(2, 2, "CUTOFF", font="stroke", norm=False))))
+    a1 = alpha(G.decal_canvas(TW, TH).text(10, 10, "AB", scale=2, letter_spacing=1, font="stroke", norm=False))
+    a3 = alpha(G.decal_canvas(TW, TH).text(10, 10, "AB", scale=2, letter_spacing=3, font="stroke", norm=False))
+    check("stroke letter_spacing widens the run by 2 cells", ink_bbox(a3, 0.3)[1] - ink_bbox(a1, 0.3)[1] == 4)
+    a = alpha(G.decal_canvas(TW, TH).text(10, 10, "AB\nCD", scale=2, font="stroke", norm=False))
+    check("stroke multi-line text: 2 lines = 7+2+7 cells tall", ink_bbox(a, 0.3)[3] - ink_bbox(a, 0.3)[2] == 32)
     f = G.decal_canvas(TW, TH).text(0.5, 0.5, "VCF", scale=3, align="center", valign="middle",
                                     bg="#ff6a1a", color="#111318").to_float()
     check("bg pill drawn behind text", tuple(np.round(f[100, 400 - 30, :3] * 255).astype(int)) == (255, 106, 26))
     check("bad style raises", raises(ValueError, G.decal_canvas(8, 8).text, 0, 0, "A", style="serif") is not None)
+
+    # ------------------------------------------------------------------------------------
+    print("== 9b. v3.1 vector TrueType text (font='sans' default | 'mono' | path), zero orphans")
+    tsig = inspect.signature(G.DecalCanvas.text).parameters
+    check("text(): font='sans' default; legacy args kept (scale, align, valign, bg, letter_spacing, bold, "
+          "style, norm)", tsig["font"].default == "sans" and list(tsig)[:12] == [
+              "self", "x", "y", "text", "color", "scale", "align", "valign", "bg", "letter_spacing", "bold",
+              "style"] and "norm" in tsig and "weight" in tsig and "size" in tsig)
+    sans_path = G._vector_font_path("sans")
+    mono_path = G._vector_font_path("mono")
+    check("Blender 5.3.1 ships Inter + DejaVu Sans Mono (datafiles/fonts)",
+          sans_path.endswith("Inter.woff2") and mono_path.endswith("DejaVuSansMono.woff2")
+          and os.path.isfile(sans_path) and os.path.isfile(mono_path), f"{sans_path} | {mono_path}")
+
+    def id_snapshot():
+        return {k: sorted(x.name for x in getattr(bpy.data, k)) for k in ("objects", "curves", "meshes", "fonts")}
+
+    G._GLYPH_CACHE.clear()
+    snap0 = id_snapshot()
+    t_cold = time.time()
+    fp_canvas = G.decal_canvas(1280, 480, bg=None)
+    for x_, lab in ((0.12, "CUTOFF"), (0.30, "RES"), (0.48, "DRIVE")):
+        fp_canvas.text(x_, 0.80, lab, scale=4, align="center", valign="middle", color="#f2f3f5")
+    fp_canvas.text(0.035, 0.09, "BLENDUH SYNTH-1", scale=3, color="#ff6a1a")
+    t_cold = time.time() - t_cold
+    snap1 = id_snapshot()
+    t_warm = time.time()
+    fp2 = G.decal_canvas(1280, 480, bg=None)
+    for x_, lab in ((0.12, "CUTOFF"), (0.30, "RES"), (0.48, "DRIVE")):
+        fp2.text(x_, 0.80, lab, scale=4, align="center", valign="middle", color="#f2f3f5")
+    fp2.text(0.035, 0.09, "BLENDUH SYNTH-1", scale=3, color="#ff6a1a")
+    t_warm = time.time() - t_warm
+    for fnt in ("sans", "mono"):
+        G.decal_canvas(400, 100).text(5, 5, "Fresh glyphs: qjz@#%&", scale=3, font=fnt, norm=False)
+    snap2 = id_snapshot()
+    check("zero orphan datablocks: objects / curves / meshes / fonts identical after text() + reruns",
+          snap0 == snap1 == snap2 and not any("_BlenduhDecalText" in n for v in snap2.values() for n in v),
+          str({k: len(v) for k, v in snap2.items()}))
+    check("faceplate typography fast: warm rerun < 0.1 s (cold incl. glyph conversion < 0.4 s)",
+          t_warm < 0.1 and t_cold < 0.4, f"cold {t_cold * 1000:.0f} ms, warm {t_warm * 1000:.1f} ms")
+    check("vector rerun deterministic (byte-identical canvas)", np.array_equal(fp_canvas.to_u8(), fp2.to_u8()))
+    pre = bpy.data.fonts.load(sans_path, check_existing=True)
+    pre_name = pre.name
+    G.decal_canvas(200, 60).text(2, 2, "Kept font ~", scale=3, norm=False)
+    check("a font the user already loaded is reused, never removed",
+          bpy.data.fonts.get(pre_name) is not None and len(bpy.data.fonts) == len(snap2["fonts"]) + 1)
+    bpy.data.fonts.remove(bpy.data.fonts[pre_name])
+
+    a_v = alpha(G.decal_canvas(TW, TH).text(10, 10, "AVWX/", scale=4, norm=False))
+    check("sans: smooth anti-aliased outlines (partial-coverage edge pixels)",
+          ((a_v > 0.05) & (a_v < 0.95)).sum() > 100 and a_v.max() > 0.99)
+    a_h = alpha(G.decal_canvas(TW, TH).text(10, 10, "H", scale=6, norm=False))
+    x0_, x1_, y0_, y1_ = ink_bbox(a_h, 0.5)
+    check("sans cap height = 7 x scale (H ink 42 px tall, cap top on the anchor)",
+          abs((y1_ - y0_) - 42) <= 1 and abs(y0_ - 10) <= 1, f"ink y {y0_}..{y1_}")
+    check("sans 'H' stems are solid + crisp (core alpha 1.0, 1-px AA ramp)",
+          a_h[(y0_ + y1_) // 2, x0_ + 1] > 0.99 and (a_h[(y0_ + y1_) // 2, :] > 0.99).sum() >= 8)
+    for align in ("left", "center", "right"):
+        for valign in ("top", "middle", "bottom"):
+            a = alpha(G.decal_canvas(TW, TH).text(0.5, 0.5, "HELLO", scale=4, align=align, valign=valign))
+            x0, x1, y0, y1 = ink_bbox(a, 0.5)
+            tw_, _th = G.DecalCanvas.text_size("HELLO", scale=4)
+            want_x = {"left": (400, 400 + tw_), "center": (400 - tw_ / 2, 400 + tw_ / 2),
+                      "right": (400 - tw_, 400)}[align]
+            want_y = {"top": (100, 128), "middle": (86, 114), "bottom": (72, 100)}[valign]
+            ok = (abs(x0 - want_x[0]) <= 1 and abs(x1 - want_x[1]) <= 1
+                  and abs(y0 - want_y[0]) <= 1 and abs(y1 - want_y[1]) <= 1)
+            check(f"sans align={align} valign={valign} anchors the ink box exactly", ok,
+                  f"ink x {x0}..{x1} y {y0}..{y1} want {tuple(round(v, 1) for v in want_x)} {want_y}")
+    ws_, hs_ = G.DecalCanvas.text_size("HELLO", scale=4)
+    check("text_size(HELLO, 4) sans ~ stroke width (layouts don't jump), same height",
+          abs(ws_ - 116.0) < 0.15 * 116 and hs_ == 28.0, f"{ws_:.1f} x {hs_}")
+    check("sans keeps real lowercase (cutoff != CUTOFF)", not np.array_equal(
+        alpha(G.decal_canvas(200, 40).text(2, 2, "cutoff", norm=False)),
+        alpha(G.decal_canvas(200, 40).text(2, 2, "CUTOFF", norm=False))))
+    v1 = alpha(G.decal_canvas(TW, TH).text(10, 10, "AB", scale=2, letter_spacing=1, norm=False))
+    v3 = alpha(G.decal_canvas(TW, TH).text(10, 10, "AB", scale=2, letter_spacing=3, norm=False))
+    check("sans letter_spacing: +2 cells widens 'AB' by 2 x scale px",
+          abs((ink_bbox(v3, 0.5)[1] - ink_bbox(v1, 0.5)[1]) - 4) <= 1)
+    vb = alpha(G.decal_canvas(TW, TH).text(10, 10, "AVWX/", scale=4, bold=True, norm=False))
+    vw = alpha(G.decal_canvas(TW, TH).text(10, 10, "AVWX/", scale=4, weight=1.6, norm=False))
+    vl = alpha(G.decal_canvas(TW, TH).text(10, 10, "AVWX/", scale=4, weight=0.7, norm=False))
+    check("bold (= weight 1.6) carries more ink; weight 0.7 lighter", np.array_equal(vb, vw)
+          and vb.sum() > 1.15 * a_v.sum() and vl.sum() < 0.95 * a_v.sum(),
+          f"{vl.sum():.0f} < {a_v.sum():.0f} < {vb.sum():.0f}")
+    check("bad weight raises", raises(ValueError, G.decal_canvas(8, 8).text, 0, 0, "A", weight=9) is not None)
+    vml = alpha(G.decal_canvas(TW, TH).text(10, 10, "AB\nCD", scale=2, norm=False))
+    check("sans multi-line: line pitch 9 x scale (cap top to cap top)",
+          abs((ink_bbox(vml, 0.5)[3] - ink_bbox(vml, 0.5)[2]) - 32) <= 1)
+    vs_ = alpha(G.decal_canvas(400, 200).text(0, 0, "H", size=0.1, norm=True))
+    check("size=0.1 (normalized) -> cap height 10 % of canvas height (20 px)",
+          abs((ink_bbox(vs_, 0.5)[3] - ink_bbox(vs_, 0.5)[2]) - 20) <= 1)
+    m1 = G.DecalCanvas.text_size("MiMiM", scale=3, font="mono")
+    m2 = G.DecalCanvas.text_size("MMMMM", scale=3, font="mono")
+    s1 = G.DecalCanvas.text_size("MiMiM", scale=3)
+    s2 = G.DecalCanvas.text_size("MMMMM", scale=3)
+    check("mono: fixed advance (MiMiM == MMMMM wide); sans proportional (MiMiM narrower)",
+          abs(m1[0] - m2[0]) < 0.5 and s1[0] < s2[0] - 10, f"mono {m1[0]:.1f}/{m2[0]:.1f} sans {s1[0]:.1f}/{s2[0]:.1f}")
+    a_m = alpha(G.decal_canvas(TW, TH).text(10, 10, "f=40mm", scale=4, font="mono", norm=False))
+    a_p = alpha(G.decal_canvas(TW, TH).text(10, 10, "f=40mm", scale=4, font=mono_path, norm=False))
+    check("explicit font file path == the matching keyword font", np.array_equal(a_m, a_p))
+    check("sans / mono / stroke render different glyphs", not np.array_equal(
+        a_m, alpha(G.decal_canvas(TW, TH).text(10, 10, "f=40mm", scale=4, norm=False))) and not np.array_equal(
+        a_m, alpha(G.decal_canvas(TW, TH).text(10, 10, "f=40mm", scale=4, font="stroke", norm=False))))
+    check("missing font file raises ValueError",
+          raises(ValueError, G.decal_canvas(8, 8).text, 0, 0, "A", font="/no/such/font.ttf") is not None)
+    bogus = os.path.join(OUT, "not_a_font.ttf")
+    with open(bogus, "w", encoding="utf-8") as fh:
+        fh.write("definitely not a TrueType font\n")
+    snap3 = id_snapshot()
+    a_fb = alpha(G.decal_canvas(TW, TH).text(10, 10, "CUTOFF", scale=4, font=bogus, norm=False))
+    a_st = alpha(G.decal_canvas(TW, TH).text(10, 10, "CUTOFF", scale=4, font="stroke", norm=False))
+    check("unloadable font falls back cleanly to the stroke font (no orphans)",
+          np.array_equal(a_fb, a_st) and id_snapshot() == snap3)
+
+    # Close-up proof: smooth Inter / DejaVu Mono vector lettering vs the legacy stroke font.
+    proof_txt = "VERITA 1:1.7 f=40mm \u00b7 1/500 \u00b7 CUTOFF"
+    fcv = G.decal_canvas(1600, 520, bg="#16181c")
+    fcv.text(0.03, 0.05, "font='sans'  (Inter, vector)", scale=2.4, color="#ff6a1a")
+    fcv.text(0.03, 0.13, proof_txt, scale=7, color="#ecebe4")
+    fcv.text(0.03, 0.38, "font='mono'  (DejaVu Sans Mono, vector)", scale=2.4, color="#ff6a1a")
+    fcv.text(0.03, 0.46, proof_txt, scale=7, color="#ecebe4", font="mono")
+    fcv.text(0.03, 0.71, "font='stroke'  (legacy 5x7 geometric)", scale=2.4, color="#ff6a1a", font="stroke")
+    fcv.text(0.03, 0.79, proof_txt.replace("\u00b7", "-"), scale=7, color="#ecebe4", font="stroke")
+    font_proof = fcv.save(os.path.join(OUT, "test_graphics_fonts_canvas.png"))
+    check("font comparison proof PNG written", os.path.getsize(font_proof) > 20000, font_proof)
 
     # ------------------------------------------------------------------------------------
     print("== 10. to_u8 / save PNG round trip (no double-AgX)")
@@ -677,7 +807,8 @@ with warnings.catch_warnings(record=True) as caught:
     lcv = (G.decal_canvas(LW, LH, bg=None)
            .rounded_rect(0.01, 0.02, 0.98, 0.96, radius=0.06, stroke="#ffffff", stroke_width=10)
            .circle(0.22, 0.5, 0.3, fill="#ff6a1a")
-           .text(0.66, 0.5, "LOGO", scale=11, align="center", valign="middle", color="#ffffff"))
+           .text(0.66, 0.5, "LOGO", scale=11, align="center", valign="middle", color="#ffffff",
+                 font="stroke"))  # fixed glyph geometry: the probes below sample the disc/text gap
     logo_u8 = lcv.to_u8()
     logo_u8[logo_u8[..., 3] == 0, :3] = 255
     logo_path = C.save_rgba_u8_png(logo_u8, os.path.join(OUT, "logo_transparent.png"))
@@ -822,6 +953,34 @@ with warnings.catch_warnings(record=True) as caught:
           f"{rr.size} px")
     for ob_ in shown:
         ob_.hide_render = False
+
+    # ------------------------------------------------------------------------------------
+    print("== 19. v3.1 close-up Cycles proof: vector engraving vs legacy stroke lettering")
+    C.new_scene(engine="CYCLES")
+    scene = bpy.context.scene
+    TP = B.rounded_box("TopPlate", size=(0.12, 0.04, 0.006), corner_radius=0.003, edge_bevel=0.0008)
+    B.material(TP, "anodized_aluminum", color="#1d1f23")
+    eng = G.decal_canvas(2400, 800, bg=None)
+    eng.text(0.04, 0.10, "VERITA 1:1.7 f=40mm", scale=13, color="#eceae2")
+    eng.text(0.04, 0.34, "1/500 \u00b7 CUTOFF \u00b7 No. 204817", scale=8, color="#eceae2", font="mono")
+    eng.text(0.04, 0.62, "VERITA 1:1.7 F=40MM", scale=13, color="#eceae2", font="stroke")
+    eng.text(0.04, 0.86, "LEGACY STROKE FONT", scale=5, color="#ff6a1a", font="stroke")
+    G.apply_decal(TP, eng)
+    B.backdrop("sweep", color="#101114", subject=[TP])
+    B.light_rig("softbox_product", subject=[TP])
+    pcam = B.camera("FontCam", lens_mm=90.0)
+    B.frame(pcam, [TP], azimuth_deg=0.0, elevation_deg=62.0, fill_ratio=0.92)
+    C.configure_render_engine(scene, engine="CYCLES", quality="review", resolution=(1200, 520), samples=48)
+    C.configure_color_management(scene)
+    fproof = os.path.join(OUT, "test_graphics_fonts_proof.png")
+    scene.render.filepath = fproof
+    t_r = time.time()
+    bpy.ops.render.render(write_still=True)
+    fimg = C.load_image_rgba_u8(fproof).astype(np.float64) / 255.0
+    FL = lum(fimg)
+    check(f"font close-up Cycles proof written ({time.time() - t_r:.1f}s): engraved legends read bright",
+          fimg.shape[:2] == (520, 1200) and (FL > 0.6).sum() > 2000 and np.percentile(FL, 5) < 0.2,
+          f"{fproof}  bright px {(FL > 0.6).sum()}")
 
     other = [w for w in caught]
 
