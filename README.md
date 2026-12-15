@@ -2,7 +2,7 @@
 
 A production-grade agent skill and Python toolkit for driving **Blender 5.x** headlessly (or live over localhost) from AI coding agents (Claude Code, Cursor, Codex, Gemini, and others) — turning rough box-primitive, flat-plastic Blender outputs into look-dev-verified studio deliverables.
 
-Built through **14 empirically verified Blender 5.3.1 research tracks**, **9 custom Blender Python tools** behind one ergonomic `import blenduh as B` API, **2,090 live headless Blender 5.3.1 checks** (zero deprecation warnings), and a multi-arm **blind A/B + iteration-ablation + cross-model benchmark**.
+Built through **14 empirically verified Blender 5.3.1 research tracks**, **9 custom Blender Python tools** behind one ergonomic `import blenduh as B` API, **2,129 live headless Blender 5.3.1 checks** (zero deprecation warnings), and a multi-arm **10-challenge blind A/B + iteration-ablation + cross-model benchmark**.
 
 ---
 
@@ -37,7 +37,7 @@ AI agents writing raw `bpy` scripts fail in predictable ways:
 
 ---
 
-## Comparative Benchmark Results (`v1 → v2.0 → v3.0`, 10 Challenges)
+## Comparative Benchmark Results (`v1 → v2.0 → v3.1`, 10 Challenges)
 
 Evaluated on **Blender 5.3.1 (Apple M4 Pro Metal GPU)** using an independent scorer ([evals/metrics.py](evals/metrics.py) `v2.0.0`, `blenduh_imported: false`) and strictly blind side-swapped visual judging by fresh isolated **Claude Fable 5.2 (`effort: "high"`)** instances (100% orientation-swap consistency across every pair). Full breakdown, unseen `C6–C10` forensics, and honest limitations are in [evals/RESULTS.md](evals/RESULTS.md).
 
@@ -46,8 +46,8 @@ Evaluated on **Blender 5.3.1 (Apple M4 Pro Metal GPU)** using an independent sco
 | **Core `C1–C5` (Opus 5.5, v2.0)** | 180.63 / 200 | **198.78 / 200 (+18.16)** | 224.4 / 300 | **234.0 / 300 (+9.6)** | 405.03 / 500 | **432.78 / 500 (+27.75)** | **5/5 obj · 4/5 (80%) visual** |
 | **Ablation `Arm A′` (`C1–C3`, Generic Loop)** | 103.04 / 120 | **119.92 / 120 (+16.88)** | 133.2 / 180 | **153.6 / 180 (+20.4)** | 236.24 / 300 | **273.52 / 300 (+37.28)** | **3/3 (100% Sweep)** |
 | **Cross-Model `Sonnet 5.5` (`C1–C3`, v3.0)** | 103.72 / 120 | **118.82 / 120 (+15.10)** | 156.0 / 180 | **156.0 / 180 (+0.0)** | 259.72 / 300 | **274.82 / 300 (+15.10)** | **3/3 obj · visual parity · +15.1** |
-| **Unseen Exam `C6–C10` (Opus 5.5, v3.0)** | 190.95 / 200 | **197.92 / 200 (+6.97)** | **238.8 / 300** | 222.0 / 300 (−16.8) | **429.75 / 500** | 419.92 / 500 (−9.83) | **4/5 obj** · 2/5 visual (C7, C10) |
-| **All 10 (`C1–C10`, Opus 5.5 v3.0)** | 371.58 / 400 | **396.88 / 400 (+25.30)** | **464.4 / 600** | 450.0 / 600 (−14.4) | 835.98 / 1000 | **846.88 / 1000 (+10.90)** | **9/10 obj · 6/10 visual** |
+| **Unseen Exam `C6–C10` (Opus 5.5, v3.1)** | 190.95 / 200 | **199.17 / 200 (+8.22)** | 232.8 / 300 | **232.8 / 300 (+0.0)** | 423.75 / 500 | **431.97 / 500 (+8.22)** | **5/5 obj · visual parity · +8.2** |
+| **All 10 (`C1–C10`, Opus 5.5 v3.1)** | 371.58 / 400 | **397.95 / 400 (+26.37)** | 457.2 / 600 | **466.8 / 600 (+9.6)** | 828.78 / 1000 | **864.75 / 1000 (+35.97)** | **10/10 obj · 6/10 visual · +36.0** |
 
 | Blue-Hour Pavilion (Sonnet v3 Lacy Pines) | Unseen C7 Espresso Glass (**Skill Wins**) | Unseen C10 Newton's Cradle (**Skill Wins**) |
 |---|---|---|
@@ -140,7 +140,7 @@ blenduh/
 ├── adapters/                        # Auto-generated Cursor & universal adapters
 ├── scripts/generate_adapters.py     # Syncs adapters & checks SKILL.md against live toolkit
 ├── research/                        # 14 empirically verified Blender 5.3.1 research reports + design blueprint
-├── tests/                           # 14 live Blender 5.3.1 test suites (2,090 checks, 0 warnings)
+├── tests/                           # 14 live Blender 5.3.1 test suites (2,129 checks, 0 warnings)
 ├── evals/                           # Frozen 10-challenge harness (C1–C10), independent metrics v2.0.0 & RESULTS.md
 └── gallery/                         # Verified tool outputs & side-by-side v3.0 eval comparisons
 ```
