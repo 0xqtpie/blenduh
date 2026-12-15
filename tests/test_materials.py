@@ -1415,6 +1415,76 @@ with warnings.catch_warnings(record=True) as caught:
           glowm.sum() > 300 and h_rgb[1] / h_rgb[0] < 0.62 and h_rgb[2] < 0.4 * h_rgb[0] and pale < 0.002,
           f"hot {np.round(h_rgb, 3)} pale {pale:.4f}")
 
+    # 13e. v1.0 solid optical glass: clear_glass(thin_wall=False, ior=...) refracts volumetrically.
+    print("== 13e. v1.0 solid optical glass (thin_wall / ior kwargs + Cycles glass bounces)")
+    sig_ = inspect.signature(B.material).parameters
+    check("B.material exposes thin_wall=None / ior=None (backwards compatible)",
+          sig_["thin_wall"].default is None and sig_["ior"].default is None
+          and inspect.signature(B.create_material).parameters["ior"].default is None)
+    B.new_scene(engine="CYCLES", quality="draft")
+    sc_ = bpy.context.scene
+    M._world_flat(sc_, (0.0, 0.0, 0.0), 0.0)
+    sc_.cycles.transmission_bounces = 2
+    sc_.cycles.transparent_max_bounces = 3
+    lens_ = uv_sphere("OpticLens", (0, 0, 0.5), 0.3)
+    g_def_ = M._principled_of(B.material(lens_, "clear_glass", name="V10_LensDefault"))
+    check("clear_glass default stays thin-wall glazing (Thin Wall True, IOR 1.48, SLAB)",
+          g_def_.inputs["Thin Wall"].default_value is True and abs(g_def_.inputs["IOR"].default_value - 1.48) < 1e-6
+          and bpy.data.materials["V10_LensDefault"].thickness_mode == "SLAB")
+    check("glass preset raises Cycles transmission / transparent bounces to >= 8",
+          sc_.cycles.transmission_bounces >= 8 and sc_.cycles.transparent_max_bounces >= 8,
+          f"{sc_.cycles.transmission_bounces}/{sc_.cycles.transparent_max_bounces}")
+    sc_.cycles.transmission_bounces = 12
+    m_solid_ = B.material(lens_, "clear_glass", name="V10_LensSolid", thin_wall=False, ior=1.62)
+    g_sol_ = M._principled_of(m_solid_)
+    check("clear_glass thin_wall=False, ior=1.62 -> Thin Wall False, IOR 1.62, Transmission 1.0, SPHERE",
+          g_sol_.inputs["Thin Wall"].default_value is False and abs(g_sol_.inputs["IOR"].default_value - 1.62) < 1e-6
+          and abs(g_sol_.inputs["Transmission Weight"].default_value - 1.0) < 1e-6
+          and m_solid_.thickness_mode == "SPHERE" and m_solid_.use_raytrace_refraction)
+    check("glass bounce floor never lowers a higher user value (12 kept)", sc_.cycles.transmission_bounces == 12)
+    g_fr_ = M._principled_of(B.create_material("V10_Frosted", "frosted_glass", ior=1.45))
+    check("frosted_glass honours ior= (1.45)", abs(g_fr_.inputs["IOR"].default_value - 1.45) < 1e-6)
+    # Half-lit emitter wall behind a 0.6 m ball lens: thin-wall glass shows the wall unrefracted
+    # (bright on the right), a solid IOR 1.62 ball lens inverts it (bright on the left).
+    wme_ = bpy.data.meshes.new("V10_Wall")
+    wme_.from_pydata([(0, 1.5, -1.5), (3, 1.5, -1.5), (3, 1.5, 2.5), (0, 1.5, 2.5)], [], [(0, 1, 2, 3)])
+    wme_.update()
+    wall_ = bpy.data.objects.new("V10_Wall", wme_)
+    B.link_to_collection(wall_, "SET")
+    wmat_ = bpy.data.materials.new("V10_WallEmit")
+    wt_ = C.ensure_material_nodes(wmat_)
+    wt_.nodes.clear()
+    wo_ = wt_.nodes.new("ShaderNodeOutputMaterial")
+    we_ = wt_.nodes.new("ShaderNodeEmission")
+    we_.inputs["Strength"].default_value = 1.0
+    wt_.links.new(we_.outputs["Emission"], wo_.inputs["Surface"])
+    wme_.materials.append(wmat_)
+    lcam_ = add_camera(target=(0, 0, 0.5), loc=(0, -3.0, 0.5), lens=85.0)
+    from bpy_extras.object_utils import world_to_camera_view  # noqa: E402
+    lres_ = (200, 200)
+    sc_.render.resolution_x, sc_.render.resolution_y, sc_.render.resolution_percentage = 200, 200, 100
+    bpy.context.view_layer.update()  # camera matrix_world for the projection below
+    c_ = world_to_camera_view(sc_, lcam_, Vector((0, 0, 0.5)))
+    e_ = world_to_camera_view(sc_, lcam_, Vector((0.3, 0, 0.5)))
+    cx_, rad_ = c_.x * lres_[0], (e_.x - c_.x) * lres_[0]
+    yy_, xx_ = np.mgrid[0:lres_[1], 0:lres_[0]]
+    disc_ = (xx_ + 0.5 - cx_) ** 2 + (yy_ + 0.5 - (1.0 - c_.y) * lres_[1]) ** 2 < (0.6 * rad_) ** 2
+    left_, right_ = disc_ & (xx_ + 0.5 < cx_ - 0.15 * rad_), disc_ & (xx_ + 0.5 > cx_ + 0.15 * rad_)
+    lr_ = {}
+    for tag_, kw_ in (("thin", {}), ("solid", {"thin_wall": False, "ior": 1.62})):
+        B.material(lens_, "clear_glass", name=f"V10_Lens_{tag_}", **kw_)
+        st_ = render_stats(os.path.join(OUT, f"v10_optical_glass_{tag_}.png"), res=lres_, samples=48)
+        lr_[tag_] = (float(st_["lum"][left_].mean()), float(st_["lum"][right_].mean()),
+                     float(st_["lum"][disc_].mean()))
+    print(f"     ball lens centre x {cx_:.1f} px, radius {rad_:.1f} px")
+    print(f"     ball lens (left, right, disc) lum: thin {np.round(lr_['thin'], 3)}  solid {np.round(lr_['solid'], 3)}")
+    check("thin-wall glass: wall seen unrefracted through the lens (right bright, left dark)",
+          lr_["thin"][1] > 0.4 and lr_["thin"][0] < 0.15, f"{lr_['thin']}")
+    check("solid optical glass (thin_wall=False, ior=1.62): ball lens inverts the wall (left bright, right dark)",
+          lr_["solid"][0] > 0.4 and lr_["solid"][1] < 0.15, f"{lr_['solid']}")
+    check("solid optical glass renders clear (no black terminated paths, no haze: disc mean 0.2-0.8)",
+          0.2 < lr_["solid"][2] < 0.8, f"{lr_['solid'][2]:.3f}")
+
     other = [w for w in caught]
 
 print("== warnings")

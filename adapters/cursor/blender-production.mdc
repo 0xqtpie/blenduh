@@ -4,7 +4,7 @@ globs:
 alwaysApply: false
 ---
 
-<!-- GENERATED from skills/blender-production/SKILL.md (sha256 c1032ec95f4f) by scripts/generate_adapters.py. Do not edit: change SKILL.md and regenerate. -->
+<!-- GENERATED from skills/blender-production/SKILL.md (sha256 5f89a3406d42) by scripts/generate_adapters.py. Do not edit: change SKILL.md and regenerate. -->
 
 > This host has no Stop hook. Nothing will stop you from ending the turn on an unviewed
 > render, so the `accept` step is yours to enforce: open the sheet, read the token, list
@@ -32,7 +32,7 @@ Never call `blender` directly: plain `--python` exits 0 when your script crashes
 After **every** review, in this order:
 
 1. Read the verdict block. Each FAIL line ends with a literal fix (`-> B.place(knob, on=body)`). Apply it. Never "fix" a FAIL by deleting the ambitious part of the scene.
-2. Open `out/passN/sheet.png` (HERO · CLAY · DETAIL 100% · OVERVIEW) and look at all four panels. Re-read the prompt and check every explicit requirement against the pixels, not against your script.
+2. Open `out/passN/sheet.png` (HERO · CLAY · DETAIL 100% · OVERVIEW) and look at all four panels. Re-read the prompt and check every explicit requirement against the pixels, not against your script. Then ask four taste questions on the pixels: true material colour? strong value contrast? hero features visible from this camera angle (not hidden behind knobs/dials)? background mood intentional?
 3. Prove it: `cli accept out/passN <TOKEN> --defects "1. ...; 2. ...; 3. ..."`. The 3-character token is burned into the sheet's corner and is printed nowhere. List three defects you can see, even when the audit says OK. Then fix defect 1 in the next pass.
 
 - **Animation adds a motion gate after Stage 1, before any material work:** render `B.render_motion_filmstrip(scene, "out/motion.png")` and open it, then get zero `MOT_*` FAILs from `B.analyze_motion` on each mover, `B.check_joint_integrity` and `B.check_ground_contact_and_clipping`. (`include_motion=True` on `B.review` runs only `analyze_motion`; joints and contact are your calls.)
@@ -99,7 +99,7 @@ B.add_edge_bevel_and_weighted_normals(obj, width=0.005, segments=3)          # f
 B.import_asset(path, target_size=None, ground=True, collection='HERO')       # .glb .obj .fbx .usd .stl .blend: grounded, scaled, audited
 B.inspect_asset(target=None)                                                 # size, triangles, materials, UVs, audit of a staged asset
 # look, light, camera
-B.material(target, preset, color=None, roughness=None, wear=0.0, smudge=0.0, dust=0.0, scale_m=None)
+B.material(target, preset, color=None, roughness=None, wear=0.0, smudge=0.0, dust=0.0, scale_m=None, thin_wall=None, ior=None)  # clear_glass thin_wall=False, ior=1.52: solid lens / ice / bottle
 B.light_rig(preset, subject=None, key_azimuth=40.0, key_fill_stops=2.0, exposure_offset=0.0, preserve_exposure=False)  # 'hdri': path=, strength=, rotation_deg=
 B.backdrop(kind='sweep', size=None, subject=None, material_preset=None)      # + color='#14161a'
 B.compositor_post(bloom=0.1, vignette=0.12, contrast=0.0, warm_highlights=False)

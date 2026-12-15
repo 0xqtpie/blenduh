@@ -3,14 +3,14 @@
   "name": "blenduh",
   "description": "Production-grade Blender 5.x skill for coding agents",
   "owner": {
-    "name": "blenduh"
+    "name": "0xqtpie"
   },
   "plugins": [
     {
       "name": "blenduh",
       "source": "./",
       "description": "Production Blender 5.x skill (skills/blender-production): clay-first review loop, the blenduh toolkit, numeric audits, and a Stop hook that blocks unviewed or failing renders.",
-      "version": "0.1.0",
+      "version": "1.0.0",
       "license": "MIT",
       "category": "creative",
       "keywords": [

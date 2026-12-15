@@ -560,6 +560,26 @@ def _texture_params(tex, pattern: str, cls: str, base, rmin: float, rmax: float,
     return {k: v for k, v in params.items() if k in allowed}
 
 
+_GLASS_MIN_BOUNCES = 8
+
+
+def _ensure_glass_bounces(min_bounces: int = _GLASS_MIN_BOUNCES) -> None:
+    """Raise Cycles transmission / transparent (and total) bounces of every scene to ``min_bounces``.
+
+    Solid refracting glass needs >= 8 transmission bounces to exit a thick lens or bottle (fewer
+    terminate paths black). Values already higher are kept; nothing is ever lowered.
+    """
+    for sc in bpy.data.scenes:
+        cy = getattr(sc, "cycles", None)
+        if cy is None:
+            continue
+        for attr in ("transmission_bounces", "transparent_max_bounces"):
+            if getattr(cy, attr, min_bounces) < min_bounces:
+                setattr(cy, attr, min_bounces)
+        if getattr(cy, "max_bounces", min_bounces) < min_bounces:
+            cy.max_bounces = min_bounces
+
+
 def _build_material(name: str, spec: dict, preset: str, color=None, roughness=None,
                     wear=0.0, smudge=0.0, dust=0.0, scale_m=None, **overrides):
     if bpy is None:
@@ -651,6 +671,7 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
         mat.use_raytrace_refraction = True
         thin = bool(_find_socket(bsdf, "Thin Wall").default_value)
         mat.thickness_mode = "SLAB" if thin else "SPHERE"
+        _ensure_glass_bounces()
 
     # Inline roughness breakup when blenduh.textures did not drive Roughness.
     if not bsdf.inputs["Roughness"].is_linked:
@@ -690,7 +711,8 @@ def _build_material(name: str, spec: dict, preset: str, color=None, roughness=No
 
 
 def create_material(name: str, preset: str, color=None, roughness=None, wear: float = 0.0,
-                    smudge: float = 0.0, dust: float = 0.0, scale_m=None, **overrides):
+                    smudge: float = 0.0, dust: float = 0.0, scale_m=None, thin_wall=None, ior=None,
+                    **overrides):
     """Create (or rebuild in place, never ``.001``) a calibrated OpenPBR material.
 
     ``preset`` in ``MATERIAL_PRESETS``. ``color`` = hex sRGB or linear tuple (opaque
@@ -703,8 +725,16 @@ def create_material(name: str, preset: str, color=None, roughness=None, wear: fl
     ``material(obj, "obsidian_magma", strength=5.0)``), ``roughness_range=(lo, hi)``, ``bump``,
     ``pattern``, ``use_textures=False``, ``shadow_transparent`` (``clear_glass`` default
     True: shadow rays pass through a Transparent BSDF so light pools through windows).
-    ``clear_glass`` is thin-wall glazing by default (``thin_wall=False`` for solid glass).
+    ``clear_glass`` is thin-wall glazing by default (flat windows: no double refraction).
+    ``thin_wall`` / ``ior`` (``None`` = preset value) set the Principled ``Thin Wall`` / ``IOR``
+    sockets explicitly: ``thin_wall=False, ior=1.52`` makes ``clear_glass`` solid volumetric
+    glass (lenses, ice, crystal, bottles). Glass presets raise Cycles ``transmission_bounces``
+    and ``transparent_max_bounces`` to >= 8 (never lowered).
     """
+    if thin_wall is not None:
+        overrides["thin_wall"] = bool(thin_wall)
+    if ior is not None:
+        overrides["ior"] = float(ior)
     key = (preset or "").lower()
     if key not in MATERIAL_PRESETS:
         raise KeyError(f"Unknown material preset {preset!r}. Valid: {sorted(MATERIAL_PRESETS)}")
@@ -726,7 +756,8 @@ def _assign(obj, mat) -> bool:
 
 
 def material(target, preset: str, name=None, color=None, roughness=None, wear: float = 0.0,
-             smudge: float = 0.0, dust: float = 0.0, scale_m=None, **overrides):
+             smudge: float = 0.0, dust: float = 0.0, scale_m=None, thin_wall=None, ior=None,
+             **overrides):
     """Create a calibrated material and (optionally) assign it.
 
     ``target``: an Object (assigned to slot 0), a list/tuple of Objects (one shared
@@ -735,7 +766,8 @@ def material(target, preset: str, name=None, color=None, roughness=None, wear: f
     """
     if isinstance(target, str):
         return create_material(name or target, preset, color=color, roughness=roughness, wear=wear,
-                               smudge=smudge, dust=dust, scale_m=scale_m, **overrides)
+                               smudge=smudge, dust=dust, scale_m=scale_m, thin_wall=thin_wall,
+                               ior=ior, **overrides)
     objs = list(target) if isinstance(target, (list, tuple)) else [target]
     objs = [o for o in objs if o is not None]
     if not objs:
@@ -743,7 +775,7 @@ def material(target, preset: str, name=None, color=None, roughness=None, wear: f
     if name is None:
         name = f"{objs[0].name}_{preset}" if len(objs) == 1 else f"{preset}_{objs[0].name}_shared"
     mat = create_material(name, preset, color=color, roughness=roughness, wear=wear, smudge=smudge,
-                          dust=dust, scale_m=scale_m, **overrides)
+                          dust=dust, scale_m=scale_m, thin_wall=thin_wall, ior=ior, **overrides)
     assigned = [o.name for o in objs if _assign(o, mat)]
     if not assigned:
         raise TypeError(f"material(): none of {[o.name for o in objs]} can hold materials.")

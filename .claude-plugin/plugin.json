@@ -1,10 +1,12 @@
 {
   "name": "blenduh",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Production Blender 5.x skill: a clay-first review loop, the blenduh toolkit (import blenduh as B), numeric audits, and a Stop hook that will not let a render ship unviewed.",
   "author": {
-    "name": "blenduh"
+    "name": "0xqtpie"
   },
+  "homepage": "https://github.com/0xqtpie/blenduh",
+  "repository": "https://github.com/0xqtpie/blenduh",
   "license": "MIT",
   "icon": "./.claude-plugin/icon.png",
   "keywords": [

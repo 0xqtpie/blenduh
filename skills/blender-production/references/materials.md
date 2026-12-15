@@ -28,7 +28,7 @@
 | `rubber_matte` | dielectric | none | 0.58–0.78 | albedo 0.032, faint sheen |
 | `rubber_translucent` | dielectric | none | 0.34–0.50 | smoky silicone (0.14, 0.15, 0.17), Random Walk SSS 0.65 @ 8 mm (synth pads, gummy parts; never chalk white unlit) |
 | `obsidian_gloss` | dielectric | none | 0.03–0.12 | albedo 0.03, coat 0.6 @ 0.02 |
-| `clear_glass` | glass | none | 0.008–0.016 | architectural glazing: IOR 1.48, Transmission 1.0 (v2.0: no milky diffuse haze when backlit), **Thin Wall on by default** (`thin_wall=False` for solid glass), shadow rays pass via Light Path `Is Shadow Ray` → Transparent BSDF (`shadow_transparent=False` to disable), dispersion 0.35 @ Abbe 58.6 |
+| `clear_glass` | glass | none | 0.008–0.016 | architectural glazing: IOR 1.48, Transmission 1.0 (v2.0: no milky diffuse haze when backlit), **Thin Wall on by default** for flat windows (no double-refraction distortion); `thin_wall=False, ior=1.52` makes true solid refracting glass for lenses, ice cubes, crystal and bottles (crown 1.52, optical flint 1.62, ice 1.31); glass presets raise Cycles transmission / transparent bounces to ≥ 8, shadow rays pass via Light Path `Is Shadow Ray` → Transparent BSDF (`shadow_transparent=False` to disable), dispersion 0.35 @ Abbe 58.6 |
 | `frosted_glass` | glass | `frosted_glass` | 0.20–0.34 | sand-blast micro bump |
 | `emissive` | emissive | none | 0.14–0.24 | 3000 K, strength 2.5; override `temp_k=`, `strength=` |
 | `obsidian_magma` | emissive | `obsidian_magma` | 0.04–0.09 | v3.0: jet-black #050507 glass (0.0015, 0.0015, 0.0021), IOR 1.52, coat 0.9 @ 0.02; 75–85 % unbroken glass split by sparse bold 0.18 m tectonic plates with crisp 0.05 fissures + 25 % hairlines, dark crimson → molten orange ramp calibrated to stay orange-red under AgX, strength 3.5 (`strength=` and `emission_strength=` are aliases) |
@@ -37,6 +37,7 @@
 m = B.material(body, "anodized_aluminum", color="#2b2f36", wear=0.15, smudge=0.2)
 B.material([cap, foot], "brushed_steel", name="Steel", roughness=0.22)   # one shared material
 B.material(pane, "clear_glass", thin_wall=True)            # any Principled input as snake_case
+B.material(lens, "clear_glass", thin_wall=False, ior=1.52)  # solid optical glass: lens, ice, bottle
 B.material(lamp, "emissive", temp_k=2700, strength=2.0)
 B.material(core, "obsidian_magma", strength=5.0)           # same as emission_strength=5.0; passing both raises
 B.material(slab, "concrete", scale_m=0.2, use_textures=False)   # inline breakup only
@@ -127,6 +128,7 @@ Object coordinates: Mapping Scale = 1 / feature size, so a 5 mm ring stays 5 mm 
 | `mat.use_nodes` → DeprecationWarning | new materials already have `node_tree`; use `B.ensure_material_nodes(mat)` |
 | Glass black in EEVEE | `mat.use_raytrace_refraction = True` + `scene.eevee.use_raytracing = True` (glass presets set the first; blenduh's EEVEE tiers set the second) |
 | Single-plane window glass | `thin_wall=True` (in EEVEE plus `thickness_mode='SLAB'`, which blenduh sets) |
+| Thick lens / ice / bottle looks flat, like a window | `thin_wall=False, ior=1.52` (blenduh sets `thickness_mode='SPHERE'` and Cycles transmission bounces ≥ 8; fewer bounces turn thick glass black) |
 | Edge wear invisible | Bevel node is Cycles-only, needs hard edges, and reads ~0 on beveled meshes. `AO(inside=True)` works in both engines. `B.add_edge_wear_mask` uses `max(Bevel, AO_inside)` |
 | Pointiness | Cycles-only, constant 0.5 in EEVEE, useless on low-poly |
 | `mat.blend_method = 'CLIP'` silently becomes dithered; `shadow_method` removed | `mat.surface_render_method = 'DITHERED' \| 'BLENDED'`, `use_transparent_shadow` |

@@ -32,7 +32,7 @@ from . import _api, _compat
 from ._compat import *  # noqa: F401,F403 - flat ergonomic verb surface
 from ._compat import __all__ as _compat_all
 
-__version__ = "0.3.0"
+__version__ = "1.0.0"
 
 TOOL_MODULES = ("geometry", "textures", "materials", "uv_inspect", "camera", "motion",
                 "graphics", "environment", "ingest")
