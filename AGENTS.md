@@ -17,7 +17,7 @@ python3 scripts/generate_adapters.py
 # Validate Claude Code plugin manifest & Stop hook
 claude plugin validate .
 
-# Run all 14 live Blender 5.3.1 test suites (2,090 checks, 0 warnings)
+# Run all 14 live Blender 5.3.1 test suites (2,138 checks, 0 warnings)
 BLENDER=/Applications/Blender.app/Contents/MacOS/blender
 for t in verify_compat_live test_geometry test_textures test_materials test_uv_inspect test_camera test_motion test_graphics test_environment test_ingest test_metrics_v3; do
   "$BLENDER" --background --factory-startup --python-exit-code 3 --python "tests/${t}.py"

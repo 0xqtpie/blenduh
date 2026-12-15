@@ -1,150 +1,324 @@
-# Blenduh — Production Blender 5.x Agent Skill
+<h1 align="center">Blenduh</h1>
 
-A production-grade agent skill and Python toolkit for driving **Blender 5.x** headlessly (or live over localhost) from AI coding agents (Claude Code, Cursor, Codex, Gemini, and others) — turning rough box-primitive, flat-plastic Blender outputs into look-dev-verified studio deliverables.
+<p align="center">
+  <b>The agent skill that gets AI coding agents to ship portfolio-grade Blender 5.x renders,<br>
+  by making them look at every render before they call it done.</b>
+</p>
 
-Built through **14 empirically verified Blender 5.3.1 research tracks**, **9 custom Blender Python tools** behind one ergonomic `import blenduh as B` API, **2,129 live headless Blender 5.3.1 checks** (zero deprecation warnings), and a multi-arm **10-challenge blind A/B + iteration-ablation + cross-model benchmark**.
+<p align="center">
+  <img alt="release v1.0.0" src="https://img.shields.io/badge/release-v1.0.0-ff7a22">
+  <img alt="Blender 5.x native" src="https://img.shields.io/badge/Blender-5.x_native-e87d0d">
+  <img alt="2,138 live checks passing" src="https://img.shields.io/badge/live_checks-2%2C138_passing-2ea44f">
+  <img alt="0 pip dependencies" src="https://img.shields.io/badge/pip_dependencies-0-2ea44f">
+  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#before-and-after">Before and after</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#why-agents-fail-at-blender-and-how-blenduh-fixes-it">How it works</a> ·
+  <a href="#quickstart">Quickstart</a>
+</p>
+
+![Blue-hour pavilion: no skill vs with Blenduh](gallery/showcase_pavilion.png)
+
+<p align="center"><sub>
+Same prompt, same model (Claude Opus 5.5). <b>Left:</b> no skill. <b>Right:</b> with Blenduh.<br>
+Stacked-cone trees and block furniture become lacy evergreens, a furnished and lit interior, wet paving reflections and ground mist. <b>68.1 → 91.5 / 100 (+23.4).</b>
+</sub></p>
+
+![ORRERY P-16 pocket synthesizer, rendered by Claude Sonnet 5.5 with Blenduh](gallery/hero_synth_orrery.png)
+
+<p align="center"><sub>
+Built end to end by Claude Sonnet 5.5 with Blenduh: satin anodized aluminium, silk-screened legends, a glowing OLED waveform, translucent pads, knurled knobs, corner screws. <b>40 / 40</b> on the independent technical audit.
+</sub></p>
+
+| 10 / 10 | 3 / 3 | +36.0 pts | 2,138 |
+|:---:|:---:|:---:|:---:|
+| technical wins over the same model without the skill | sweep against an agent told to *"iterate, render often, open every render, and fix defects"* | ahead across 10 challenges, blind-judged on side-swapped pairs | live headless Blender 5.3.1 checks, 0 deprecation warnings |
+
+Works with **Claude Code, Cursor, Codex, Gemini, OpenCode** and anything else that can run a shell command. Scenes are plain Python scripts that start with `import blenduh as B`.
 
 ---
 
-## Why This Exists
+## Install
 
-AI agents writing raw `bpy` scripts fail in predictable ways:
-1. **Nobody looks at the render** — scripts render once and ship floating parts, flat lighting, or clipped highlights.
-2. **Blender 5.x broke legacy training data** — `action.fcurves`, `scene.node_tree`, `CompositorNodeComposite`, `ShaderNodeTexMusgrave`, `sky_type='NISHITA'`, `mesh.use_auto_smooth`, `BLENDER_EEVEE_NEXT`, and `mod["Socket_2"]` are all removed or crash in Blender 5.3.1.
-3. **Raw primitives + uniform roughness + broken UVs** — razor-sharp unbeveled boxes, constant `0.5` roughness, non-manifold handle junctions, and stretched UVs give away amateur CG immediately.
+**Requirements:** Blender 5.0+ (verified on 5.3.1, macOS Apple Silicon) and Python 3.10+. No pip installs. Blender is found through `$BLENDER_BIN`, the macOS app bundle, or `blender` on `PATH`.
 
-**Blenduh v3.0** enforces a **clay-first visual review loop** with:
-- A flat `import blenduh as B` toolkit covering smooth geometry, metre-scaled procedural PBR textures, calibrated OpenPBR materials & 8 lighting rigs (including `hdri` IBL + graded `blue_hour`), Jacobian UV stretch diagnostics, aspect-exact framing/rendering with decal-aware `DETAIL` zoom, slotted-action rigging/motion QA, **procedural 2D decals + external PNG logo stamping (`graphics.py`)**, **lacy evergreens/terrain/GeoNodes scatter/soft-edge mist (`environment.py`)**, and **real-world `.glb`/`.obj`/`.fbx`/`.usd`/`.stl`/`.ply`/`.blend` asset ingestion (`ingest.py`)**.
-- **Two-stage fast look-dev** (`--stage geo` → `base.blend` → `--stage lookdev` via `blender_cli.py run --open`), avoiding geometry rebuilds while iterating shaders and lighting.
-- A **4-panel look-dev contact sheet** (`HERO`, `CLAY`, `DETAIL 100%`, `OVERVIEW`) with an **unambiguous random 3-character visual proof token** burned into the corner (`blender_cli.py accept <dir> <TOKEN> --defects "..."`) — proving the agent actually opened and inspected the pixels.
-- A **≤ 15-line stdout verdict block** (`FAIL CODE measured -> literal fix`), non-zero exit codes (`--python-exit-code 3`, exit `2` on failed delivery), and an optional **localhost live Blender bridge + zero-dependency stdio MCP server** (`blender_cli.py mcp --print-config`).
-- A **Claude Code Plugin + Stop Hook** (`.claude-plugin/`) that blocks finishing a turn with unaccepted or failing renders (`claude plugin validate .` → 0 warnings).
+### Claude Code (plugin, with the Stop hook)
+
+```bash
+/plugin install blenduh --marketplace 0xqtpie/blenduh
+```
+
+That installs the `blender-production` skill and a Stop hook that blocks the turn from ending on a failing or unviewed render.
+
+### Cursor
+
+```bash
+git clone https://github.com/0xqtpie/blenduh
+mkdir -p .cursor/rules && cp blenduh/adapters/cursor/blender-production.mdc .cursor/rules/
+```
+
+### Codex, Gemini, OpenCode and any other agent
+
+Clone the repo, then load [adapters/universal-system-prompt.md](adapters/universal-system-prompt.md) as a system prompt, or point the agent at [skills/blender-production/SKILL.md](skills/blender-production/SKILL.md). Both adapters call the toolkit at `skills/blender-production/tools/blender_cli.py`, so tell the agent where your clone lives.
+
+### Check your setup
+
+```bash
+python3 skills/blender-production/tools/blender_cli.py probe
+```
+
+### Optional: drive a live Blender GUI over MCP
+
+Headless work never needs this. If you want an agent to work inside a Blender window you already have open:
+
+```bash
+python3 skills/blender-production/tools/blender_cli.py mcp --print-config
+```
+
+It prints a ready-to-paste MCP server config and the Blender launch line for the localhost bridge. The server is stdlib-only, like everything else here.
 
 ---
 
-## Verification Gallery (Live Blender 5.3.1 · Cycles Metal)
+## Before and after
 
-| 4-Panel Review Sheet (burned-in view token) | Pitcher UV Diagnostic (`COLOR_GRID` + Heatmap) |
-|---|---|
-| ![4-Panel Review Sheet](gallery/verify_review_sheet.png) | ![Pitcher UV Diagnostic](gallery/verify_uv_pitcher.png) |
+Every pair below is the same prompt on the same model (Claude Opus 5.5), with and without the skill. Scores are out of 100: 40 from an independent technical audit, 60 from a blind visual judge.
 
-| Procedural 2D Decals & OLED Screens (`graphics.py`) | Organic Evergreens, Terrain & Mist (`environment.py`) |
-|---|---|
-| ![Graphics Verification](gallery/verify_graphics.png) | ![Environment Verification](gallery/verify_environment.png) |
+### Dotted pitcher, plus a UV test the agent never sees
 
-**21 Calibrated OpenPBR Material Presets** (live Blender 5.3.1 calibration grid):
-![Material Calibration Sheet](gallery/verify_material_calibration.png)
+![Dotted pitcher and held-out UV grid swap](gallery/showcase_pitcher_uv.png)
+
+For the bottom row, the scorer swaps a UV test grid onto the delivered mesh. Without the skill the labels come out mirrored and sheared, with a hard seam down the body. With Blenduh it is one continuous, unflipped SLIM unwrap. **40 / 40 technical.**
+
+### Iced espresso glass
+
+![Iced espresso glass](gallery/showcase_espresso.png)
+
+Opaque white "sugar-cube" ice becomes clear ice inside double-walled borosilicate, with a warm amber backlight carrying through the rim and coaster. **78.7 → 89.2 (+10.5).**
+
+### Newton's cradle, 120 frames
+
+![Newton's cradle with 8-frame filmstrips](gallery/showcase_cradle.png)
+
+Stretched, striped wood grain and doubled wires become satin brass, taut hair-thin V-wires, lacquered walnut, an engraved brass plaque and studio HDRI reflections, under a smooth 15° camera orbit. **83.2 → 90.8 (+7.6).**
+
+### Pick-and-place robot arm, 144 frames
+
+![Pick-and-place robot arm with 8-frame filmstrips](gallery/showcase_robot_arm.png)
+
+A floor plane whose edge sits in frame becomes a seamless dark studio sweep, with a bolted base ring, capped pivots and slotted links. Joints hold at 0.0 mm separation across all 144 frames. **84.1 → 88.0 (+3.9).**
+
+### It lifts smaller models too
+
+![Blue-hour pavilion rendered by Claude Sonnet 5.5 with Blenduh](gallery/hero_pavilion_sonnet.png)
+
+<p align="center"><sub>
+Claude Sonnet 5.5 with Blenduh: lacy pine silhouettes, board-formed concrete with tie-rod holes, recessed soffit lights, wet slate reflections, layered dusk mist.<br>
+Across three challenges Sonnet 5.5 gains <b>+15.1 points</b> with the skill and wins every technical audit.
+</sub></p>
+
+## Benchmarks
+
+| Matchup | Technical audit | Blind visual | Combined |
+|---|---|---|---|
+| **All 10 challenges** vs Opus 5.5 alone | **10 / 10 wins** · 398.0 vs 371.6 of 400 | 6 / 10 wins · 466.8 vs 457.2 of 600 | **864.8 vs 828.8** of 1000 (**+36.0**) |
+| Core 5 challenges vs Opus 5.5 alone | 5 / 5 wins | **4 / 5 wins** | 432.8 vs 405.0 of 500 (**+27.8**) |
+| vs an agent told to iterate and inspect every render (3 challenges, no skill) | 3 / 3 wins | 3 / 3 wins | 273.5 vs 236.2 of 300 (**+37.3**) |
+| Sonnet 5.5 + Blenduh vs Sonnet 5.5 alone (3 challenges) | 3 / 3 wins | tied, 156.0 vs 156.0 | 274.8 vs 259.7 of 300 (**+15.1**) |
+
+- **Technical audit (40 pts):** [evals/metrics.py](evals/metrics.py) opens each delivered `.blend` and checks manifold geometry, flipped UVs, real bevels, solid optics and multi-frame kinematics. It never imports `blenduh`.
+- **Blind visual (60 pts):** fresh Claude Fable 5.2 judges score anonymized side-by-side pairs. Every pair is judged twice with the sides swapped, and the two orientations agreed on the winner every time.
+- **The loop is cheaper than brute force.** On the pocket synth, the "iterate and inspect" agent spent 24 renders and 12.0 minutes. Blenduh got a better result from 6 review sheets in 4.3 minutes, 2.8× faster.
+- **Where it loses:** four of the ten on combined score, all on looks: magma core (−6.9), rangefinder (−6.4), jade owl (−3.2) and reading nook (−0.3). One run per arm per challenge.
+
+Full methodology, per-challenge numbers and every loss: [evals/RESULTS.md](evals/RESULTS.md).
 
 ---
 
-## Comparative Benchmark Results (`v1 → v2.0 → v3.1`, 10 Challenges)
+## Why agents fail at Blender, and how Blenduh fixes it
 
-Evaluated on **Blender 5.3.1 (Apple M4 Pro Metal GPU)** using an independent scorer ([evals/metrics.py](evals/metrics.py) `v2.0.0`, `blenduh_imported: false`) and strictly blind side-swapped visual judging by fresh isolated **Claude Fable 5.2 (`effort: "high"`)** instances (100% orientation-swap consistency across every pair). Full breakdown, unseen `C6–C10` forensics, and honest limitations are in [evals/RESULTS.md](evals/RESULTS.md).
+Agents writing raw `bpy` fail in three predictable ways:
 
-| Benchmark Suite | Objective Base | Objective Skill | Blind Visual Base | Blind Visual Skill | Combined Base | Combined Skill | Outcome |
-|---|---:|---:|---:|---:|---:|---:|---|
-| **Core `C1–C5` (Opus 5.5, v2.0)** | 180.63 / 200 | **198.78 / 200 (+18.16)** | 224.4 / 300 | **234.0 / 300 (+9.6)** | 405.03 / 500 | **432.78 / 500 (+27.75)** | **5/5 obj · 4/5 (80%) visual** |
-| **Ablation `Arm A′` (`C1–C3`, Generic Loop)** | 103.04 / 120 | **119.92 / 120 (+16.88)** | 133.2 / 180 | **153.6 / 180 (+20.4)** | 236.24 / 300 | **273.52 / 300 (+37.28)** | **3/3 (100% Sweep)** |
-| **Cross-Model `Sonnet 5.5` (`C1–C3`, v3.0)** | 103.72 / 120 | **118.82 / 120 (+15.10)** | 156.0 / 180 | **156.0 / 180 (+0.0)** | 259.72 / 300 | **274.82 / 300 (+15.10)** | **3/3 obj · visual parity · +15.1** |
-| **Unseen Exam `C6–C10` (Opus 5.5, v3.1)** | 190.95 / 200 | **199.17 / 200 (+8.22)** | 232.8 / 300 | **232.8 / 300 (+0.0)** | 423.75 / 500 | **431.97 / 500 (+8.22)** | **5/5 obj · visual parity · +8.2** |
-| **All 10 (`C1–C10`, Opus 5.5 v3.1)** | 371.58 / 400 | **397.95 / 400 (+26.37)** | 457.2 / 600 | **466.8 / 600 (+9.6)** | 828.78 / 1000 | **864.75 / 1000 (+35.97)** | **10/10 obj · 6/10 visual · +36.0** |
+1. **Nobody looks at the render.** The script runs once and ships floating parts, flat light and clipped highlights.
+2. **Their training data is Blender 2.8–4.x.** Blender 5.x removed a long list of APIs. Scripts crash, or worse, silently do nothing.
+3. **Primitives, flat roughness, broken UVs.** Unbevelled boxes, a constant `0.5` roughness and stretched textures read as amateur CG at a glance.
 
-| Blue-Hour Pavilion (Sonnet v3 Lacy Pines) | Unseen C7 Espresso Glass (**Skill Wins**) | Unseen C10 Newton's Cradle (**Skill Wins**) |
+### A clay-first review loop
+
+| Stage | What happens | Gate |
 |---|---|---|
-| ![C3 Sonnet](gallery/eval_sonnet_c3_blue_hour_pavilion.png) | ![C7](gallery/eval_c7_espresso_glass.png) | ![C10](gallery/eval_c10_kinetic_pendulum.png) |
+| **0 Brief** | Six comment lines: subject, real-world size, light, palette, lens, what the viewer notices first | Written before any code |
+| **1 Clay** | Form, grounding, backdrop, light rig, camera. No materials | Silhouette reads; no geometry, image or lighting FAIL |
+| **2 Look-dev** | Calibrated materials, then the hero detail no preset makes: screens, legends, fasteners, interiors | 0 FAIL |
+| **3 Polish** | Fix the single worst visible defect. One category per pass | That defect is gone, nothing regressed |
+| **4 Deliver** | Final-quality render of the accepted scene | 0 FAIL and the last review was accepted |
+
+Every pass ends in `B.review()`, which runs numeric audits, prints a verdict of 15 lines or fewer where each FAIL ends in a literal fix (`-> B.place(knob, on=body)`), and renders a four-panel contact sheet in seconds.
+
+### A proof token burned into the pixels
+
+![Four-panel review sheet with burned-in token](gallery/verify_review_sheet.png)
+
+`HERO` · `CLAY` · `DETAIL 100%` (auto-aimed at the largest decal, here a stamped PNG logo) · `OVERVIEW`. The three characters in the corner are the point. To move on, the agent has to run:
+
+```bash
+blender_cli.py accept out/pass2 FKY --defects "1. handle dots too small; 2. ...; 3. ..."
+```
+
+The token is never printed to stdout, so the way to get it is to open the image. A wrong token exits `1`. Three visible defects are required even when every audit passes, and the first one becomes the next pass.
+
+### A Stop hook that holds the line
+
+In Claude Code, the plugin's Stop hook checks the newest review before a turn can end. If it has FAILs or was never accepted, the turn is blocked with instructions to open the sheet and fix the top defect. It gives up after three blocks on an unchanged report, so it can't trap a session.
+
+### Blender 5.x native, no 4.x traps
+
+The skill ships the live replacement for every dead API it knows about, and the toolkit wraps them:
+
+| Dead in 5.x | What Blenduh uses |
+|---|---|
+| `render.engine = 'BLENDER_EEVEE_NEXT'` | `'BLENDER_EEVEE'` via `B.new_scene(engine=...)` |
+| `action.fcurves` | Slotted actions via `B.key(...)` |
+| `scene.node_tree`, `CompositorNodeComposite` | `scene.compositor_effects` via `B.compositor_post()` |
+| `ShaderNodeTexMusgrave`, `ShaderNodeMixRGB` | `ShaderNodeTexNoise`, `B.new_mix_node` |
+| `mod["Socket_2"] = v` | `B.set_gn_input(mod, name, v)` |
+
+Plain `blender --background --python` also exits `0` when your script throws. `blender_cli.py run` exits `3`, so a crash can't pass for a render.
 
 ---
+
+## The 9 custom tools (`import blenduh as B`)
+
+One flat namespace over nine modules in [skills/blender-production/tools/blenduh/](skills/blender-production/tools/blenduh/). Stdlib plus Blender's bundled `bpy`, `bmesh`, `mathutils` and `numpy`.
+
+| Module | What the agent gets |
+|---|---|
+| [geometry.py](skills/blender-production/tools/blenduh/geometry.py) | Bevelled rounded boxes, knurled cylinders, lathes, lofts, twist-free pipes, organic voxel fusion, manifold-safe booleans, embossed text, arrays, and `place(on=, at=)` grounding instead of Z arithmetic |
+| [textures.py](skills/blender-production/tools/blenduh/textures.py) | 11 procedural PBR patterns scaled in metres (brushed metal, concrete, wood grain, woven fabric, wet surface and more), plus `wear`, `smudge` and `dust` layers |
+| [materials.py](skills/blender-production/tools/blenduh/materials.py) | 21 calibrated OpenPBR presets, 8 light rigs scaled to the subject (softbox, rim, window, daylight, golden hour, blue hour, night, HDRI), backdrops, compositor post |
+| [uv_inspect.py](skills/blender-production/tools/blenduh/uv_inspect.py) | Stretch, flip and overlap metrics, SLIM minimum-stretch unwrap, colour-grid and stretch-heatmap diagnostic renders |
+| [camera.py](skills/blender-production/tools/blenduh/camera.py) | Aspect-exact framing solver, architectural tilt-shift, safe depth of field, camera orbits, and the `review()` / `deliver()` pipeline with image QA |
+| [motion.py](skills/blender-production/tools/blenduh/motion.py) | Pivots and parenting, slotted-action keyframes with overshoot and stagger, IK chains, motion-pop, joint and ground-contact checks, filmstrips, MP4 export |
+| [graphics.py](skills/blender-production/tools/blenduh/graphics.py) | `decal_canvas`: anti-aliased vector type in Blender's bundled Inter, tick rings, waveforms, grids. `apply_decal` prints it, or any PNG logo, without unwrapping |
+| [environment.py](skills/blender-production/tools/blenduh/environment.py) | Lacy conifers, seeded tree lines, displaced terrain, Geometry Nodes scatter, soft-edged ground mist |
+| [ingest.py](skills/blender-production/tools/blenduh/ingest.py) | `import_asset` for `.glb` `.gltf` `.obj` `.fbx` `.usd*` `.stl` `.ply` `.blend`: scaled, grounded and audited on the way in |
+
+`blender_cli.py api` prints every verb with its live signature.
 
 ## Quickstart
 
-### Requirements
-- **Blender 5.0+** (verified on **Blender 5.3.1** macOS Apple Silicon Metal & CPU; auto-discovers `/Applications/Blender.app/Contents/MacOS/blender`, `blender` on `PATH`, or `$BLENDER_BIN`).
-- **Python 3.10+** (pure stdlib outside Blender; zero pip dependencies).
+`my_scene.py`:
 
-### Probe Your Blender Environment
-```bash
-python3 skills/blender-production/tools/blender_cli.py probe
-python3 skills/blender-production/tools/blender_cli.py api
-```
-
-### Run a Scene Script Headlessly
 ```python
 import blenduh as B
 
-B.new_scene()
+B.new_scene(quality="draft")
+
+# Form: metres, bevelled, grounded with place() instead of Z arithmetic
 body = B.rounded_box("Body", size=(0.24, 0.09, 0.020), corner_radius=0.012, edge_bevel=0.0015)
-knob = B.chamfered_cylinder("Knob", radius=0.009, depth=0.012, knurl=40)
-B.place(knob, on=body, at=(-0.05, 0.015))
-B.array(knob, count=4, step=(0.028, 0, 0))
+knob = B.chamfered_cylinder("Knob", radius=0.009, depth=0.012, bevel_width=0.001, knurl=40)
+B.place(knob, on=body, at=(-0.085, -0.012))
+knobs = B.array(knob, count=4, step=(0.028, 0, 0))
+
+# Look: calibrated OpenPBR presets, with wear and smudges
 B.material(body, "anodized_aluminum", color="#2b2f36", wear=0.10)
+B.material(knobs, "brushed_steel", smudge=0.15)
 
-canvas = B.decal_canvas(1024, 384, bg=(0.0, 0.0, 0.0, 0.0))
-canvas.text(40, 40, "MOTH-16", scale=4, color="#e8eaee")
-canvas.waveform(40, 140, 420, 120, kind="saw", color="#ff7a22")
-B.apply_decal(body, canvas, face="+Z", region=(-0.09, -0.02, 0.09, 0.03), emission_strength=2.2)
+# Graphics: Inter silk-screen legends and tick rings, printed as a decal (no UV unwrap)
+cv = B.decal_canvas(1024, 384)
+cv.text(0.06, 0.10, "MOTH-16", size=0.13, color="#e8eaee")
+for i, label in enumerate(("CUTOFF", "RES", "DECAY", "VOL")):
+    x = 0.146 + i * 0.1167
+    cv.tick_ring(x, 0.633, 0.15, count=11, color="#e8eaee")
+    cv.text(x, 0.90, label, size=0.055, align="center", color="#e8eaee")
+B.apply_decal(body, cv, plane="XY")
 
-B.backdrop("sweep", color="#0c0d10")
+# Set, light, camera, then the review sheet
+B.backdrop("sweep", color="#0c0d10", subject=B.hero())
 B.light_rig("softbox_product", subject=B.hero())
 cam = B.camera(lens_mm=90)
-B.frame(cam, B.hero(), azimuth_deg=35, elevation_deg=22)
+B.frame(cam, B.hero(), azimuth_deg=35, elevation_deg=24)
 B.review("out/pass1", quality="draft")
 ```
 
+Run it:
+
 ```bash
 python3 skills/blender-production/tools/blender_cli.py run my_scene.py
-# Inspect out/pass1/sheet.png, read the 3-char token in the bottom-right corner:
-python3 skills/blender-production/tools/blender_cli.py accept out/pass1 <TOKEN> --defects "1. ...; 2. ...; 3. ..."
 ```
 
-### Install as an Agent Skill
-- **Claude Code Plugin:** Install in one step (replace `<owner>/<repo>` with your clone/fork hosting the marketplace, or point Claude Code directly at this repo's `.claude-plugin/plugin.json`, which ships the `blender-production` skill, 512 px icon, and automatic Stop hook; verified via `claude plugin validate .`):
+```text
+BLENDUH REVIEW out/pass1   0 FAIL  3 WARN   sheet: out/pass1/sheet.png
+  WARN IMG_FLAT_SILHOUETTE hero p50 0.10 vs bg 0.11: subject merges with background -> darken/lighten backdrop, add r...
+  WARN IMG_LOW_KEY        HERO low-key (p50 0.10, p95 0.67)            -> OK if intentionally dark/moody; otherwise l...
+  WARN IMG_LOW_CONTRAST   p95-p05 = 0.20                               -> stronger key:fill ratio, darker backdrop
+NEXT: open out/pass1/sheet.png, read the 3-char token in the corner, then run:
+      blender_cli.py accept out/pass1 <TOKEN> --defects "1. ...; 2. ...; 3. ..."
+```
+
+Open the sheet, read the token, accept with three defects, then fix the first one:
 
 ```bash
-/plugin install blenduh --marketplace <owner>/<repo>
+python3 skills/blender-production/tools/blender_cli.py accept out/pass1 <TOKEN> \
+  --defects "1. body merges with the backdrop; 2. title crowds the knob row; 3. tick rings hide behind the knobs"
 ```
 
-- **Cursor:** Copy [adapters/cursor/blender-production.mdc](adapters/cursor/blender-production.mdc) into `.cursor/rules/`.
-- **Other Agents:** Copy [adapters/universal-system-prompt.md](adapters/universal-system-prompt.md) or load [skills/blender-production/SKILL.md](skills/blender-production/SKILL.md).
-- **Optional Live Blender GUI Bridge + MCP server:** Start `skills/blender-production/tools/blenduh_mcp_bridge.py` inside a live Blender session to send `exec` / `scene_info` / `viewport_render` requests over `127.0.0.1` TCP without restarting Blender. `python3 skills/blender-production/tools/blender_cli.py mcp --print-config` prints a copy-pasteable config for the zero-dependency stdio MCP server (`blenduh_mcp_server.py`) plus the Blender launch one-liner; `mcp --serve` runs it. Headless work never touches it.
+When a pass is clean and accepted, swap `B.review(...)` for `B.deliver("out/final")` to get the 1920×1080 final and the saved `.blend`.
+
+**Starting from a real asset instead?** Two lines stage it for the same loop:
+
+```python
+chair = B.import_asset("scans/chair.glb", target_size=0.9)                  # longest side 0.9 m, resting on z = 0, audited
+B.import_asset("props/lamp.usdc", target_size=0.45, collection="SET")       # set dressing, outside the HERO collection
+```
+
+Fuller starters, including the two-stage flow that builds heavy geometry once and iterates look-dev without rebuilding it: [templates/studio_hero.py](skills/blender-production/templates/studio_hero.py) and [templates/exterior_arch.py](skills/blender-production/templates/exterior_arch.py).
 
 ---
 
-## The 9 Custom Blender Tools (`skills/blender-production/tools/blenduh/`)
+## Toolkit proof gallery
 
-1. **[geometry.py](skills/blender-production/tools/blenduh/geometry.py)** — Smooth beveled/rounded boxes, knurled cylinders, Catmull-Rom arc-length lathes & lofts (uniform-scale banded UVs), Bishop-frame pipes, organic voxel fusion, manifold-safe booleans, relational `place(on=, at=, world=)`, arrays, embossed text, and evaluated-mesh `audit_geometry()`.
-2. **[textures.py](skills/blender-production/tools/blenduh/textures.py)** — 11 metre-scaled multi-scale procedural PBR patterns (`brushed_metal`, `anodized_grain`, `ceramic_glaze`, `weathered_stone`, `concrete`, `wood_grain`, `woven_fabric`, `wet_surface`, `frosted_glass`, domain-warped `obsidian_magma`, `uv_dot_grid`), Cycles+EEVEE edge wear, and clean metallic `wear`/`smudge`/`dust` layers.
-3. **[materials.py](skills/blender-production/tools/blenduh/materials.py)** — 21 calibrated OpenPBR presets (Rec.709 `F0`/`F82`, `clear_glass` Transmission `1.0`), 8 subject-bounds-scaled lighting rigs (incl. graded `blue_hour` and image-based `hdri` with a packed procedural studio fallback) with soft-gradient specular cards & `preserve_exposure`, backdrops/sweeps, zero-warning Blender 5.3 `compositor_effects` post stack, calibration sheet, and `audit_materials()` / `audit_lighting()`.
-4. **[uv_inspect.py](skills/blender-production/tools/blenduh/uv_inspect.py)** — Vectorized 3×2 Jacobian area-weighted conformal/area stretch metrics, flipped/zero-area detection, numpy-rasterized overlap & packing efficiency, SLIM `MINIMUM_STRETCH` unwrap, pure-numpy 2D layout PNG, and side-by-side `COLOR_GRID` + stretch heatmap renders.
-5. **[camera.py](skills/blender-production/tools/blenduh/camera.py)** — Aspect-exact `view_frame()` framing solver with 2-point vertical tilt-shift, safe thin-lens DOF, spherical camera arcs, unified `render()` / `review()` / `deliver(samples=)` pipeline with a decal-aware DETAIL 100% crop (`detail_target=`), hero-mask image QA (`IMG_HERO_SMALL`), and volume-aware clay renders.
-6. **[motion.py](skills/blender-production/tools/blenduh/motion.py)** — Pivots & matrix-preserving parenting, Blender 5.3 slotted-action keyframing (`key`, `key_with_overshoot`, `stagger_keys`), zero-pop pre-bent IK armature chains (`arm.collections`), MAD-robust motion pop/linearity QA, joint-integrity checks, world-space BVH ground/clipping checks, sparkline filmstrips, and Cycles-default H.264 MP4 export (`render_mp4(engine="AUTO", samples=)`).
-7. **[graphics.py](skills/blender-production/tools/blenduh/graphics.py)** — Zero-dependency pure-numpy anti-aliased 2D canvas (`decal_canvas`: text, rounded rects, dial tick rings, OLED waveforms, speaker/LED grids, lines) + object-space face-masked `apply_decal()` that works cleanly without unwrapping, and prints external logos (`image_path=`, `region=`, aspect-kept `fit`).
-8. **[environment.py](skills/blender-production/tools/blenduh/environment.py)** — Lacy photographic conifers with sky gaps (`pine_tree(openness=, bare_trunk=)`), seeded silhouette tree lines (`tree_line`), multi-octave displaced ground/basalt slabs (`terrain_patch`), Geometry Nodes Poisson instancing (`scatter`), and auto-tagged height-falloff ground haze with ellipsoidal soft edges (`mist_volume(edge_softness=)`).
-9. **[ingest.py](skills/blender-production/tools/blenduh/ingest.py)** — Real-world asset staging (`import_asset`: `.glb`/`.gltf`/`.obj`/`.fbx`/`.usd*`/`.stl`/`.ply`/`.blend` → `HERO`, hierarchy-preserving, scaled to `target_size`, grounded, audited) and `inspect_asset()` summaries.
+Written by [tests/test_integration.py](tests/test_integration.py) on Blender 5.3.1 (Cycles, Metal). Each sheet carries its own proof token.
 
----
+**`graphics.py`** — a `decal_canvas` faceplate with Inter legends and tick rings, an emissive OLED waveform, a UV-wrapped dot pattern and a stamped logo badge, next to the source canvas.
 
-## Repository Structure
+![Graphics verification sheet](gallery/verify_graphics.png)
+
+**`materials.py`** — all 21 calibrated OpenPBR presets under the `softbox_product` rig.
+
+![Material calibration sheet](gallery/verify_material_calibration.png)
+
+**`environment.py`** — a lacy tree line, displaced terrain, scattered rocks and soft-edged mist at dusk.
+
+![Environment verification sheet](gallery/verify_environment.png)
+
+## Repository layout
 
 ```text
 blenduh/
 ├── skills/blender-production/
-│   ├── SKILL.md                     # Crisp 178-line entry point, clay-first loop, 10 rules, 5.x traps
-│   ├── references/                  # 7 focused TL;DR-first guides compiled from 14 research tracks
-│   ├── tools/
-│   │   ├── blender_cli.py           # Stdlib CLI: probe, run (--open), review, deliver, accept, audit, api, mcp
-│   │   ├── blenduh_mcp_bridge.py    # Optional localhost TCP bridge for live interactive Blender sessions
-│   │   ├── blenduh_mcp_server.py    # Opt-in zero-dependency stdio MCP server in front of the bridge
-│   │   └── blenduh/                 # _compat.py + 9 custom Blender tools
-│   └── templates/                   # Generic starters: studio_hero.py (--stage geo|lookdev), exterior_arch.py
-├── .claude-plugin/                  # Claude Code plugin manifest, 512px icon + review Stop hook
-├── adapters/                        # Auto-generated Cursor & universal adapters
-├── scripts/generate_adapters.py     # Syncs adapters & checks SKILL.md against live toolkit
-├── research/                        # 14 empirically verified Blender 5.3.1 research reports + design blueprint
-├── tests/                           # 14 live Blender 5.3.1 test suites (2,129 checks, 0 warnings)
-├── evals/                           # Frozen 10-challenge harness (C1–C10), independent metrics v2.0.0 & RESULTS.md
-└── gallery/                         # Verified tool outputs & side-by-side v3.0 eval comparisons
+│   ├── SKILL.md                  # the skill: clay-first loop, 10 rules, verbs, 5.x traps
+│   ├── references/               # 7 focused guides; the agent reads at most one per task
+│   ├── templates/                # studio_hero.py, exterior_arch.py
+│   └── tools/
+│       ├── blender_cli.py        # probe · run · review · deliver · accept · audit · api · mcp
+│       ├── blenduh/              # the 9 tools behind `import blenduh as B`
+│       ├── blenduh_mcp_bridge.py # optional localhost bridge for a live Blender session
+│       └── blenduh_mcp_server.py # optional stdio MCP server in front of the bridge
+├── .claude-plugin/               # plugin manifest, marketplace entry, Stop hook
+├── adapters/                     # generated Cursor rule and universal system prompt
+├── evals/                        # 10-challenge harness, independent scorer, RESULTS.md
+├── tests/                        # 14 live Blender suites, 2,138 checks
+├── research/                     # the Blender 5.3.1 research behind the references
+├── scripts/generate_adapters.py  # keeps adapters and SKILL.md in sync with the live toolkit
+└── gallery/                      # every image on this page
 ```
+
+Contributing or hacking on the toolkit? [AGENTS.md](AGENTS.md) has the test commands and engineering rules.
 
 ## License
 
-MIT — see [CREDITS.md](CREDITS.md) for paper, dataset, and reference attributions.
+MIT. See [LICENSE](LICENSE), and [CREDITS.md](CREDITS.md) for the papers, datasets and projects this builds on.
