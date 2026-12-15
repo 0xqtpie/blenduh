@@ -14,11 +14,12 @@
 </p>
 
 <p align="center">
+  <a href="#how-you-use-it">How you use it</a> ·
   <a href="#install">Install</a> ·
-  <a href="#how-you-use-it-just-prompt-your-agent">How you use it</a> ·
+  <a href="#how-it-works">How it works</a> ·
   <a href="#before-and-after">Before and after</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
-  <a href="#why-agents-fail-at-blender-and-how-blenduh-fixes-it">How it works</a>
+  <a href="#under-the-hood">Under the hood</a>
 </p>
 
 ![The Horologist's Observatory Workbench at Dusk, built by Claude with Blenduh](gallery/hero_orrery.png)
@@ -29,13 +30,6 @@ Geometry, solid optical glass, OpenPBR materials, lighting and a 7-pass visual r
 <b>Zero downloaded 3D assets. Zero manual clicks in Blender.</b> Read the script: <a href="examples/horologist_orrery/scene.py">examples/horologist_orrery/scene.py</a>.
 </sub></p>
 
-![Macro of the orrery gear train, zodiac ring, loupe and pocket chronometer](gallery/hero_orrery_macro.png)
-
-<p align="center"><sub>
-<b>Zoom in to 100%.</b> Meshing involute brass gears, an engraved zodiac ring, a refracting glass loupe over a Renaissance star-chart folio, and 3D blued Breguet hands on a moonphase pocket chronometer.<br>
-Same scene, same lights, second camera.
-</sub></p>
-
 | 10 / 10 | 3 / 3 | +36.0 pts | 2.8× faster |
 |:---:|:---:|:---:|:---:|
 | technical audit wins over the same model without the skill | sweep against an agent told to *"iterate, render often, inspect every render, and fix defects"* | ahead across 10 blind-judged challenges | than that brute-force iterating agent on the pocket synth, with a better result |
@@ -43,6 +37,20 @@ Same scene, same lights, second camera.
 **You describe the shot in plain English. Your agent writes the Blender Python, renders, inspects its own pixels and fixes what it sees.** Works with **Claude Code, Cursor, Codex, Gemini, OpenCode** and anything else that can run a shell command.
 
 ---
+
+## How you use it
+
+There is nothing to learn and nothing to code. Open Claude Code, Cursor or Codex and ask for the render you want:
+
+```text
+Build "The Horologist's Observatory Workbench at Dusk" in Blender: a grand brass
+orrery with a glowing glass sun and real meshing gear trains on a walnut bench,
+lit by an emerald banker's lamp against a blue-hour window. Use the dial,
+star-chart and planet textures in ./textures. Deliver a 1920×1080 hero shot and
+a macro of the gear train.
+```
+
+That is the whole interface. The skill triggers on any request to build, shade, light, render or animate in Blender, and the agent handles geometry, lighting, iterative visual review and final delivery end to end. You never open Blender and never touch `bpy`.
 
 ## Install
 
@@ -73,37 +81,9 @@ Clone the repo, then load [adapters/universal-system-prompt.md](adapters/univers
 python3 skills/blender-production/tools/blender_cli.py probe
 ```
 
-### Optional: drive a live Blender GUI over MCP
-
-Headless work never needs this. If you want an agent to work inside a Blender window you already have open:
-
-```bash
-python3 skills/blender-production/tools/blender_cli.py mcp --print-config
-```
-
-It prints a ready-to-paste MCP server config and the Blender launch line for the localhost bridge. The server is stdlib-only, like everything else here.
-
 ---
 
-## How you use it: just prompt your agent
-
-There is nothing to learn and nothing to code. Open Claude Code, Cursor or Codex and ask for the render you want:
-
-```text
-Build "The Horologist's Observatory Workbench at Dusk" in Blender: a grand brass
-orrery with a glowing glass sun and real meshing gear trains on a walnut bench,
-lit by an emerald banker's lamp against a blue-hour window. Use the dial,
-star-chart and planet textures in ./textures. Deliver a 1920×1080 hero shot and
-a macro of the gear train.
-```
-
-That is the whole interface. The skill triggers on any request to build, shade, light, render or animate in Blender, and the agent takes it from there. You never open Blender and never touch `bpy`.
-
-### What happens next, without you
-
-1. **It writes a brief, then builds in clay.** Six comment lines (subject, real-world size, light, palette, lens, what you notice first), then form, lighting and camera with no materials. It calls `B.review()`, opens the four-panel contact sheet, reads the 3-character proof token burned into the corner (`6PR` on this build), logs the defects it can see, and fixes the worst one.
-2. **It keeps looking, pass after pass.** Look-dev, optics, camera, texture detail. Every pass ends in a fresh sheet, a fresh token and a fresh defect list, and the first defect on the list becomes the next pass.
-3. **It delivers.** A 1920×1080 `final.png` and the `scene.blend` behind it, at **0 FAIL**. In Claude Code, the Stop hook blocks the turn from ending while the newest review is failing or its sheet was never accepted.
+## How it works
 
 ![Clay pass to final render of the orrery](gallery/hero_orrery_clay_to_final.png)
 
@@ -111,9 +91,52 @@ That is the whole interface. The skill triggers on any request to build, shade, 
 <b>Clay pass → final render.</b> Same camera, same geometry. Everything between the two frames is the agent reviewing its own renders.
 </sub></p>
 
-### The real pass log from the render above
+![Macro of the orrery gear train, zodiac ring, loupe and pocket chronometer](gallery/hero_orrery_macro.png)
 
-These are the defects the agent logged against its own renders on the orrery build, taken straight from its review reports.
+<p align="center"><sub>
+<b>Zoom in to 100%.</b> Meshing involute brass gears, an engraved zodiac ring, a refracting glass loupe over a Renaissance star-chart folio, and 3D blued Breguet hands on a moonphase pocket chronometer. Same scene, same lights, second camera.
+</sub></p>
+
+### Why agents fail at Blender, and how Blenduh fixes it
+
+Agents writing raw `bpy` fail in three predictable ways:
+
+1. **Nobody looks at the render.** The script runs once and ships floating parts, flat light and clipped highlights.
+2. **Their training data is Blender 2.8–4.x.** Blender 5.x removed a long list of APIs. Scripts crash, or worse, silently do nothing.
+3. **Primitives, flat roughness, broken UVs.** Unbevelled boxes, a constant `0.5` roughness and stretched textures read as amateur CG at a glance.
+
+### A clay-first review loop
+
+| Stage | What happens | Gate |
+|---|---|---|
+| **0 Brief** | Six comment lines: subject, real-world size, light, palette, lens, what the viewer notices first | Written before any code |
+| **1 Clay** | Form, grounding, backdrop, light rig, camera. No materials | Silhouette reads; no geometry, image or lighting FAIL |
+| **2 Look-dev** | Calibrated materials, then the hero detail no preset makes: screens, legends, fasteners, interiors | 0 FAIL |
+| **3 Polish** | Fix the single worst visible defect. One category per pass | That defect is gone, nothing regressed |
+| **4 Deliver** | Final-quality 1920×1080 render + `scene.blend` of the accepted scene | 0 FAIL and the last review was accepted |
+
+Every pass ends in `B.review()`, which runs numeric audits, prints a verdict of 15 lines or fewer where each FAIL ends in a literal fix (`-> B.place(knob, on=body)`), and renders a four-panel contact sheet in seconds.
+
+### A proof token burned into the pixels
+
+![Four-panel review sheet with burned-in token](gallery/verify_review_sheet.png)
+
+`HERO` · `CLAY` · `DETAIL 100%` (auto-aimed at the largest decal, here a stamped PNG logo) · `OVERVIEW`. The three characters in the corner are the point. To move on, the agent has to run:
+
+```bash
+blender_cli.py accept out/pass2 FKY --defects "1. handle dots too small; 2. ...; 3. ..."
+```
+
+The token is never printed to stdout, so the only way to get it is to open the image. A wrong token exits `1`. Three visible defects are required even when every audit passes, and the first one becomes the next pass.
+
+In Claude Code, the plugin's **Stop hook** checks the newest review before a turn can end. If it has FAILs or was never accepted, the turn is blocked with instructions to open the sheet and fix the top defect (releasing after three blocks on an unchanged report so it can't trap a session).
+
+<details>
+<summary><b>Real 7-pass review log from the orrery render above (tokens <code>6PR</code> → <code>FV4</code>, 0 FAIL)</b></summary>
+
+<br>
+
+These are the actual defects the agent logged against its own renders on the orrery build, taken straight from its review reports (seven sheets, 12 to 28 seconds each, about 20 minutes from first clay to last accepted pass):
 
 | Pass | Token | Audit | What the agent caught on its own sheet |
 |---|:---:|:---:|---|
@@ -126,13 +149,13 @@ These are the defects the agent logged against its own renders on the orrery bui
 | **7** Camera | `FV4` | **0 FAIL** | The dial is still hidden: the case lid sits 0.6 mm above the enamel. The macro frames too much plinth and not enough gear train. |
 | **Deliver** | | **0 FAIL** | Hero and macro both ship clean at 1920×1080. |
 
-Seven review sheets, 12 to 28 seconds each, about 20 minutes from first clay to last accepted pass. To move on from pass 1 the agent ran this, and the token exists nowhere but in the image:
+To advance past pass 1, the agent ran:
 
 ```bash
 blender_cli.py accept out/pass1 6PR --defects "1. IMG_SUBJECT_BRIGHT: clay HERO p50 0.83 and 14.7% clipped - LampKey/BrassCard/practicals are ~2 stops hot, bench and cloche blow to white; 2. ...; 3. ..."
 ```
 
-Want to see what the agent actually wrote? Jump to [Under the hood](#under-the-hood-what-the-agent-writes).
+</details>
 
 ---
 
@@ -170,20 +193,15 @@ For the bottom row, the scorer swaps a UV test grid onto the delivered mesh. Wit
 
 A floor plane whose edge sits in frame becomes a seamless dark studio sweep, with a bolted base ring, capped pivots and slotted links. Joints hold at 0.0 mm separation across all 144 frames. **84.1 → 88.0 (+3.9).**
 
-### It lifts smaller models too
+### It lifts smaller models too (Claude Sonnet 5.5)
 
-![ORRERY P-16 pocket synthesizer, rendered by Claude Sonnet 5.5 with Blenduh](gallery/hero_synth_orrery.png)
+| ![ORRERY P-16 pocket synthesizer, rendered by Claude Sonnet 5.5 with Blenduh](gallery/hero_synth_orrery.png) | ![Blue-hour pavilion rendered by Claude Sonnet 5.5 with Blenduh](gallery/hero_pavilion_sonnet.png) |
+|:---:|:---:|
+| **ORRERY P-16 pocket synth** — anodized aluminium, silk-screened legends, OLED waveform, translucent pads, knurled knobs. **40 / 40 technical.** | **Blue-hour pavilion** — lacy pine silhouettes, board-formed concrete with tie-rod holes, recessed soffit lights, wet slate reflections, mist. **90.4 / 100 (+8.9).** |
 
-<p align="center"><sub>
-Built end to end by Claude Sonnet 5.5 with Blenduh: satin anodized aluminium, silk-screened legends, a glowing OLED waveform, translucent pads, knurled knobs, corner screws. <b>40 / 40</b> on the independent technical audit.
-</sub></p>
+Across three challenges Sonnet 5.5 gains **+15.1 points** with Blenduh, wins every technical audit, and hits **94.0 / 100 (+7.3)** on the dotted pitcher.
 
-![Blue-hour pavilion rendered by Claude Sonnet 5.5 with Blenduh](gallery/hero_pavilion_sonnet.png)
-
-<p align="center"><sub>
-Claude Sonnet 5.5 with Blenduh: lacy pine silhouettes, board-formed concrete with tie-rod holes, recessed soffit lights, wet slate reflections, layered dusk mist. <b>90.4 / 100 (+8.9).</b><br>
-Across three challenges Sonnet 5.5 gains <b>+15.1 points</b> with the skill, wins every technical audit, and hits <b>94.0 / 100 (+7.3)</b> on the dotted pitcher.
-</sub></p>
+---
 
 ## Benchmarks
 
@@ -216,41 +234,7 @@ Full methodology and per-challenge tables for all ten challenges: [evals/RESULTS
 
 ---
 
-## Why agents fail at Blender, and how Blenduh fixes it
-
-Agents writing raw `bpy` fail in three predictable ways:
-
-1. **Nobody looks at the render.** The script runs once and ships floating parts, flat light and clipped highlights.
-2. **Their training data is Blender 2.8–4.x.** Blender 5.x removed a long list of APIs. Scripts crash, or worse, silently do nothing.
-3. **Primitives, flat roughness, broken UVs.** Unbevelled boxes, a constant `0.5` roughness and stretched textures read as amateur CG at a glance.
-
-### A clay-first review loop
-
-| Stage | What happens | Gate |
-|---|---|---|
-| **0 Brief** | Six comment lines: subject, real-world size, light, palette, lens, what the viewer notices first | Written before any code |
-| **1 Clay** | Form, grounding, backdrop, light rig, camera. No materials | Silhouette reads; no geometry, image or lighting FAIL |
-| **2 Look-dev** | Calibrated materials, then the hero detail no preset makes: screens, legends, fasteners, interiors | 0 FAIL |
-| **3 Polish** | Fix the single worst visible defect. One category per pass | That defect is gone, nothing regressed |
-| **4 Deliver** | Final-quality render of the accepted scene | 0 FAIL and the last review was accepted |
-
-Every pass ends in `B.review()`, which runs numeric audits, prints a verdict of 15 lines or fewer where each FAIL ends in a literal fix (`-> B.place(knob, on=body)`), and renders a four-panel contact sheet in seconds.
-
-### A proof token burned into the pixels
-
-![Four-panel review sheet with burned-in token](gallery/verify_review_sheet.png)
-
-`HERO` · `CLAY` · `DETAIL 100%` (auto-aimed at the largest decal, here a stamped PNG logo) · `OVERVIEW`. The three characters in the corner are the point. To move on, the agent has to run:
-
-```bash
-blender_cli.py accept out/pass2 FKY --defects "1. handle dots too small; 2. ...; 3. ..."
-```
-
-The token is never printed to stdout, so the way to get it is to open the image. A wrong token exits `1`. Three visible defects are required even when every audit passes, and the first one becomes the next pass.
-
-### A Stop hook that holds the line
-
-In Claude Code, the plugin's Stop hook checks the newest review before a turn can end. If it has FAILs or was never accepted, the turn is blocked with instructions to open the sheet and fix the top defect. It releases after three blocks on an unchanged report, so it can't trap a session.
+## Under the hood
 
 ### Blender 5.x native, no 4.x traps
 
@@ -264,13 +248,11 @@ The skill ships the live replacement for every dead API it knows about, and the 
 | `ShaderNodeTexMusgrave`, `ShaderNodeMixRGB` | `ShaderNodeTexNoise`, `B.new_mix_node` |
 | `mod["Socket_2"] = v` | `B.set_gn_input(mod, name, v)` |
 
-Plain `blender --background --python` also exits `0` when your script throws. `blender_cli.py run` exits `3`, so a crash can't pass for a render.
+Plain `blender --background --python` also exits `0` when a script throws. `blender_cli.py run` exits `3`, so a crash can't pass for a render.
 
----
+### The 9 custom tools (`import blenduh as B`)
 
-## The 9 custom tools the agent gets
-
-One flat namespace (`import blenduh as B`) over nine modules in [skills/blender-production/tools/blenduh/](skills/blender-production/tools/blenduh/). Stdlib plus Blender's bundled `bpy`, `bmesh`, `mathutils` and `numpy`.
+One flat namespace over nine modules in [skills/blender-production/tools/blenduh/](skills/blender-production/tools/blenduh/). Stdlib plus Blender's bundled `bpy`, `bmesh`, `mathutils` and `numpy`.
 
 | Module | What the agent gets |
 |---|---|
@@ -286,14 +268,14 @@ One flat namespace (`import blenduh as B`) over nine modules in [skills/blender-
 
 `blender_cli.py api` prints every verb with its live signature.
 
-## Under the hood: what the agent writes
+### What the agent writes
 
 You prompt in English. Behind the scenes the agent writes plain Python scripts that start with `import blenduh as B`, runs them headless and reads the verdict. You never have to write or read any of it, but it is all there to inspect, diff and re-run.
 
-The full script behind the hero render at the top of this page is [examples/horologist_orrery/scene.py](examples/horologist_orrery/scene.py), with its builders alongside it. A minimal scene looks like this:
+The full script behind the hero render at the top of this page is [examples/horologist_orrery/scene.py](examples/horologist_orrery/scene.py).
 
 <details>
-<summary><b>A small scene script, the command that runs it, and the verdict that comes back</b></summary>
+<summary><b>A minimal scene script, the command that runs it, and the verdict that comes back</b></summary>
 
 <br>
 
@@ -366,11 +348,22 @@ B.import_asset("props/lamp.usdc", target_size=0.45, collection="SET")       # se
 
 The starters the agent builds from, including the two-stage flow that builds heavy geometry once and iterates look-dev without rebuilding it: [templates/studio_hero.py](skills/blender-production/templates/studio_hero.py) and [templates/exterior_arch.py](skills/blender-production/templates/exterior_arch.py).
 
----
+### Optional: drive a live Blender GUI over MCP
 
-## Toolkit proof gallery
+Headless work never needs this. If you want an agent to work inside a Blender window you already have open:
 
-Written by [tests/test_integration.py](tests/test_integration.py) on Blender 5.3.1 (Cycles, Metal). Each sheet carries its own proof token.
+```bash
+python3 skills/blender-production/tools/blender_cli.py mcp --print-config
+```
+
+It prints a ready-to-paste MCP server config and the Blender launch line for the localhost bridge. The server is stdlib-only, like everything else here.
+
+### Toolkit proof gallery
+
+<details>
+<summary><b>Verification sheets from <code>tests/test_integration.py</code> on Blender 5.3.1 (graphics, 21 OpenPBR presets, environment)</b></summary>
+
+<br>
 
 **`graphics.py`:** a `decal_canvas` faceplate with Inter legends and tick rings, an emissive OLED waveform, a UV-wrapped dot pattern and a stamped logo badge, next to the source canvas.
 
@@ -383,6 +376,10 @@ Written by [tests/test_integration.py](tests/test_integration.py) on Blender 5.3
 **`environment.py`:** a lacy tree line, displaced terrain, scattered rocks and soft-edged mist at dusk.
 
 ![Environment verification sheet](gallery/verify_environment.png)
+
+</details>
+
+---
 
 ## Repository layout
 
