@@ -4,6 +4,7 @@ __pycache__/
 *.blend2
 .DS_Store
 .pytest_cache/
+.claude/
 .tldr/
 .tldrignore
 .venv/

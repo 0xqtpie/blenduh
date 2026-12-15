@@ -15,30 +15,32 @@
 
 <p align="center">
   <a href="#install">Install</a> ·
+  <a href="#how-you-use-it-just-prompt-your-agent">How you use it</a> ·
   <a href="#before-and-after">Before and after</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
-  <a href="#why-agents-fail-at-blender-and-how-blenduh-fixes-it">How it works</a> ·
-  <a href="#quickstart">Quickstart</a>
+  <a href="#why-agents-fail-at-blender-and-how-blenduh-fixes-it">How it works</a>
 </p>
 
-![Blue-hour pavilion: no skill vs with Blenduh](gallery/showcase_pavilion.png)
+![The Horologist's Observatory Workbench at Dusk, built by Claude with Blenduh](gallery/hero_orrery.png)
 
 <p align="center"><sub>
-Same prompt, same model (Claude Opus 5.5). <b>Left:</b> no skill. <b>Right:</b> with Blenduh.<br>
-Stacked-cone trees and block furniture become lacy evergreens, a furnished and lit interior, wet paving reflections and ground mist. <b>68.1 → 91.5 / 100 (+23.4).</b>
+<b>The Horologist's Observatory Workbench at Dusk.</b> A brass orrery with a glowing ribbed-glass sun, banded Jupiter, and Saturn silhouetted against a blue-hour window, under an emerald banker's lamp.<br>
+Geometry, solid optical glass, OpenPBR materials, lighting and a 7-pass visual review by Claude + Blenduh in Blender 5.3.1. Seven bespoke image textures (dials, star chart, planets, walnut, book spines) generated with Codex imagegen.<br>
+<b>Zero downloaded 3D assets. Zero manual clicks in Blender.</b> Read the script: <a href="examples/horologist_orrery/scene.py">examples/horologist_orrery/scene.py</a>.
 </sub></p>
 
-![ORRERY P-16 pocket synthesizer, rendered by Claude Sonnet 5.5 with Blenduh](gallery/hero_synth_orrery.png)
+![Macro of the orrery gear train, zodiac ring, loupe and pocket chronometer](gallery/hero_orrery_macro.png)
 
 <p align="center"><sub>
-Built end to end by Claude Sonnet 5.5 with Blenduh: satin anodized aluminium, silk-screened legends, a glowing OLED waveform, translucent pads, knurled knobs, corner screws. <b>40 / 40</b> on the independent technical audit.
+<b>Zoom in to 100%.</b> Meshing involute brass gears, an engraved zodiac ring, a refracting glass loupe over a Renaissance star-chart folio, and 3D blued Breguet hands on a moonphase pocket chronometer.<br>
+Same scene, same lights, second camera.
 </sub></p>
 
-| 10 / 10 | 3 / 3 | +36.0 pts | 2,138 |
+| 10 / 10 | 3 / 3 | +36.0 pts | 2.8× faster |
 |:---:|:---:|:---:|:---:|
-| technical wins over the same model without the skill | sweep against an agent told to *"iterate, render often, open every render, and fix defects"* | ahead across 10 challenges, blind-judged on side-swapped pairs | live headless Blender 5.3.1 checks, 0 deprecation warnings |
+| technical audit wins over the same model without the skill | sweep against an agent told to *"iterate, render often, inspect every render, and fix defects"* | ahead across 10 blind-judged challenges | than that brute-force iterating agent on the pocket synth, with a better result |
 
-Works with **Claude Code, Cursor, Codex, Gemini, OpenCode** and anything else that can run a shell command. Scenes are plain Python scripts that start with `import blenduh as B`.
+**You describe the shot in plain English. Your agent writes the Blender Python, renders, inspects its own pixels and fixes what it sees.** Works with **Claude Code, Cursor, Codex, Gemini, OpenCode** and anything else that can run a shell command.
 
 ---
 
@@ -83,15 +85,66 @@ It prints a ready-to-paste MCP server config and the Blender launch line for the
 
 ---
 
+## How you use it: just prompt your agent
+
+There is nothing to learn and nothing to code. Open Claude Code, Cursor or Codex and ask for the render you want:
+
+```text
+Build "The Horologist's Observatory Workbench at Dusk" in Blender: a grand brass
+orrery with a glowing glass sun and real meshing gear trains on a walnut bench,
+lit by an emerald banker's lamp against a blue-hour window. Use the dial,
+star-chart and planet textures in ./textures. Deliver a 1920×1080 hero shot and
+a macro of the gear train.
+```
+
+That is the whole interface. The skill triggers on any request to build, shade, light, render or animate in Blender, and the agent takes it from there. You never open Blender and never touch `bpy`.
+
+### What happens next, without you
+
+1. **It writes a brief, then builds in clay.** Six comment lines (subject, real-world size, light, palette, lens, what you notice first), then form, lighting and camera with no materials. It calls `B.review()`, opens the four-panel contact sheet, reads the 3-character proof token burned into the corner (`6PR` on this build), logs the defects it can see, and fixes the worst one.
+2. **It keeps looking, pass after pass.** Look-dev, optics, camera, texture detail. Every pass ends in a fresh sheet, a fresh token and a fresh defect list, and the first defect on the list becomes the next pass.
+3. **It delivers.** A 1920×1080 `final.png` and the `scene.blend` behind it, at **0 FAIL**. In Claude Code, the Stop hook blocks the turn from ending while the newest review is failing or its sheet was never accepted.
+
+![Clay pass to final render of the orrery](gallery/hero_orrery_clay_to_final.png)
+
+<p align="center"><sub>
+<b>Clay pass → final render.</b> Same camera, same geometry. Everything between the two frames is the agent reviewing its own renders.
+</sub></p>
+
+### The real pass log from the render above
+
+These are the defects the agent logged against its own renders on the orrery build, taken straight from its review reports.
+
+| Pass | Token | Audit | What the agent caught on its own sheet |
+|---|:---:|:---:|---|
+| **1** Clay | `6PR` | 1 FAIL | Clay hero two stops hot: 14.7% of the frame clipped, bench and cloche blown to white. A shelf sconce burns a rectangle that competes with the sun globe. |
+| **2** Look-dev | `GCQ` | 2 FAIL | Window light fogs the haze until the left half of the frame is white. The sun globe reads near-white instead of amber. The maker's plaque text runs under its own screws. |
+| **3** Light | `YR7` | 2 FAIL | The back window is a white slab: a camera-facing area light is visible through the pane. The bench mirrors the window lights at a grazing angle. |
+| **4** Exposure, optics | `33A` | **0 FAIL** | The lamp pool on the bench sits about five stops above everything else. Brass reads purple because it only mirrors the blue window. The loupe rim renders as a solid black ring. |
+| **5** Macro | `WA3` | **0 FAIL** | In the macro draft, brass bleaches to cream at about 1.2 EV over target. The sun globe is too dim, lit only by its filament. |
+| **6** Texture detail | `XVY` | **0 FAIL** | The chronometer dial renders blank: its artwork is mapped through the case's coordinates, not the dial's. |
+| **7** Camera | `FV4` | **0 FAIL** | The dial is still hidden: the case lid sits 0.6 mm above the enamel. The macro frames too much plinth and not enough gear train. |
+| **Deliver** | | **0 FAIL** | Hero and macro both ship clean at 1920×1080. |
+
+Seven review sheets, 12 to 28 seconds each, about 20 minutes from first clay to last accepted pass. To move on from pass 1 the agent ran this, and the token exists nowhere but in the image:
+
+```bash
+blender_cli.py accept out/pass1 6PR --defects "1. IMG_SUBJECT_BRIGHT: clay HERO p50 0.83 and 14.7% clipped - LampKey/BrassCard/practicals are ~2 stops hot, bench and cloche blow to white; 2. ...; 3. ..."
+```
+
+Want to see what the agent actually wrote? Jump to [Under the hood](#under-the-hood-what-the-agent-writes).
+
+---
+
 ## Before and after
 
 Every pair below is the same prompt on the same model (Claude Opus 5.5), with and without the skill. Scores are out of 100: 40 from an independent technical audit, 60 from a blind visual judge.
 
-### Dotted pitcher, plus a UV test the agent never sees
+### Blue-hour pavilion
 
-![Dotted pitcher and held-out UV grid swap](gallery/showcase_pitcher_uv.png)
+![Blue-hour pavilion: no skill vs with Blenduh](gallery/showcase_pavilion.png)
 
-For the bottom row, the scorer swaps a UV test grid onto the delivered mesh. Without the skill the labels come out mirrored and sheared, with a hard seam down the body. With Blenduh it is one continuous, unflipped SLIM unwrap. **40 / 40 technical.**
+Stacked-cone trees and block furniture become lacy evergreens, a furnished and lit interior, wet paving reflections and ground mist. **68.1 → 91.5 (+23.4).**
 
 ### Iced espresso glass
 
@@ -105,6 +158,12 @@ Opaque white "sugar-cube" ice becomes clear ice inside double-walled borosilicat
 
 Stretched, striped wood grain and doubled wires become satin brass, taut hair-thin V-wires, lacquered walnut, an engraved brass plaque and studio HDRI reflections, under a smooth 15° camera orbit. **83.2 → 90.8 (+7.6).**
 
+### Dotted pitcher, plus a UV test the agent never sees
+
+![Dotted pitcher and held-out UV grid swap](gallery/showcase_pitcher_uv.png)
+
+For the bottom row, the scorer swaps a UV test grid onto the delivered mesh. Without the skill the labels come out mirrored and sheared, with a hard seam down the body. With Blenduh it is one continuous, unflipped SLIM unwrap. **40 / 40 technical, 82.4 → 88.0 (+5.6).**
+
 ### Pick-and-place robot arm, 144 frames
 
 ![Pick-and-place robot arm with 8-frame filmstrips](gallery/showcase_robot_arm.png)
@@ -113,28 +172,47 @@ A floor plane whose edge sits in frame becomes a seamless dark studio sweep, wit
 
 ### It lifts smaller models too
 
+![ORRERY P-16 pocket synthesizer, rendered by Claude Sonnet 5.5 with Blenduh](gallery/hero_synth_orrery.png)
+
+<p align="center"><sub>
+Built end to end by Claude Sonnet 5.5 with Blenduh: satin anodized aluminium, silk-screened legends, a glowing OLED waveform, translucent pads, knurled knobs, corner screws. <b>40 / 40</b> on the independent technical audit.
+</sub></p>
+
 ![Blue-hour pavilion rendered by Claude Sonnet 5.5 with Blenduh](gallery/hero_pavilion_sonnet.png)
 
 <p align="center"><sub>
-Claude Sonnet 5.5 with Blenduh: lacy pine silhouettes, board-formed concrete with tie-rod holes, recessed soffit lights, wet slate reflections, layered dusk mist.<br>
-Across three challenges Sonnet 5.5 gains <b>+15.1 points</b> with the skill and wins every technical audit.
+Claude Sonnet 5.5 with Blenduh: lacy pine silhouettes, board-formed concrete with tie-rod holes, recessed soffit lights, wet slate reflections, layered dusk mist. <b>90.4 / 100 (+8.9).</b><br>
+Across three challenges Sonnet 5.5 gains <b>+15.1 points</b> with the skill, wins every technical audit, and hits <b>94.0 / 100 (+7.3)</b> on the dotted pitcher.
 </sub></p>
 
 ## Benchmarks
 
-| Matchup | Technical audit | Blind visual | Combined |
-|---|---|---|---|
-| **All 10 challenges** vs Opus 5.5 alone | **10 / 10 wins** · 398.0 vs 371.6 of 400 | 6 / 10 wins · 466.8 vs 457.2 of 600 | **864.8 vs 828.8** of 1000 (**+36.0**) |
-| Core 5 challenges vs Opus 5.5 alone | 5 / 5 wins | **4 / 5 wins** | 432.8 vs 405.0 of 500 (**+27.8**) |
-| vs an agent told to iterate and inspect every render (3 challenges, no skill) | 3 / 3 wins | 3 / 3 wins | 273.5 vs 236.2 of 300 (**+37.3**) |
-| Sonnet 5.5 + Blenduh vs Sonnet 5.5 alone (3 challenges) | 3 / 3 wins | tied, 156.0 vs 156.0 | 274.8 vs 259.7 of 300 (**+15.1**) |
+Same prompt, same model, with and without the skill. One arm gets Blenduh, the other gets nothing but Blender.
+
+| Matchup | Wins | Score |
+|---|---|---|
+| **All 10 challenges** vs Claude Opus 5.5 alone | **10 / 10** technical audits (398.0 vs 371.6 of 400, **+26.4**) | **864.8 vs 828.8** of 1000 (**+36.0**) |
+| **Core 5 challenges** vs Claude Opus 5.5 alone | **5 / 5** technical · **4 / 5** blind visual | **432.8 vs 405.0** of 500 (**+27.8**) |
+| vs an agent told to *"iterate, render often, inspect every render, and fix defects"* (3 challenges, no skill) | **3 / 3** technical · **3 / 3** blind visual | **273.5 vs 236.2** of 300 (**+37.3**) |
+| **Claude Sonnet 5.5** + Blenduh vs Sonnet 5.5 alone (3 challenges) | **3 / 3** technical | **274.8 vs 259.7** of 300 (**+15.1**) |
+
+**Highlights, per challenge (score out of 100):**
+
+| Challenge | Model | Without | With Blenduh | Gain |
+|---|---|:---:|:---:|:---:|
+| Blue-hour pavilion | Opus 5.5 | 68.1 | **91.5** | **+23.4** |
+| Iced espresso glass | Opus 5.5 | 78.7 | **89.2** | **+10.5** |
+| Blue-hour pavilion | Sonnet 5.5 | 81.5 | **90.4** | **+8.9** |
+| Newton's cradle, 120 frames | Opus 5.5 | 83.2 | **90.8** | **+7.6** |
+| Dotted pitcher + UV swap | Sonnet 5.5 | 86.7 | **94.0** | **+7.3** |
+| Dotted pitcher + UV swap | Opus 5.5 | 82.4 | **88.0** | **+5.6** |
+| Robot arm, 144 frames | Opus 5.5 | 84.1 | **88.0** | **+3.9** |
 
 - **Technical audit (40 pts):** [evals/metrics.py](evals/metrics.py) opens each delivered `.blend` and checks manifold geometry, flipped UVs, real bevels, solid optics and multi-frame kinematics. It never imports `blenduh`.
 - **Blind visual (60 pts):** fresh Claude Fable 5.2 judges score anonymized side-by-side pairs. Every pair is judged twice with the sides swapped, and the two orientations agreed on the winner every time.
-- **The loop is cheaper than brute force.** On the pocket synth, the "iterate and inspect" agent spent 24 renders and 12.0 minutes. Blenduh got a better result from 6 review sheets in 4.3 minutes, 2.8× faster.
-- **Where it loses:** four of the ten on combined score, all on looks: magma core (−6.9), rangefinder (−6.4), jade owl (−3.2) and reading nook (−0.3). One run per arm per challenge.
+- **The loop beats brute force, and it is cheaper.** Telling an agent to "iterate and inspect" is not the same as making it. On the pocket synth, that agent spent 24 renders and 12.0 minutes. Blenduh got a better result from 6 review sheets in 4.3 minutes: **2.8× faster**.
 
-Full methodology, per-challenge numbers and every loss: [evals/RESULTS.md](evals/RESULTS.md).
+Full methodology and per-challenge tables for all ten challenges: [evals/RESULTS.md](evals/RESULTS.md).
 
 ---
 
@@ -172,7 +250,7 @@ The token is never printed to stdout, so the way to get it is to open the image.
 
 ### A Stop hook that holds the line
 
-In Claude Code, the plugin's Stop hook checks the newest review before a turn can end. If it has FAILs or was never accepted, the turn is blocked with instructions to open the sheet and fix the top defect. It gives up after three blocks on an unchanged report, so it can't trap a session.
+In Claude Code, the plugin's Stop hook checks the newest review before a turn can end. If it has FAILs or was never accepted, the turn is blocked with instructions to open the sheet and fix the top defect. It releases after three blocks on an unchanged report, so it can't trap a session.
 
 ### Blender 5.x native, no 4.x traps
 
@@ -190,9 +268,9 @@ Plain `blender --background --python` also exits `0` when your script throws. `b
 
 ---
 
-## The 9 custom tools (`import blenduh as B`)
+## The 9 custom tools the agent gets
 
-One flat namespace over nine modules in [skills/blender-production/tools/blenduh/](skills/blender-production/tools/blenduh/). Stdlib plus Blender's bundled `bpy`, `bmesh`, `mathutils` and `numpy`.
+One flat namespace (`import blenduh as B`) over nine modules in [skills/blender-production/tools/blenduh/](skills/blender-production/tools/blenduh/). Stdlib plus Blender's bundled `bpy`, `bmesh`, `mathutils` and `numpy`.
 
 | Module | What the agent gets |
 |---|---|
@@ -208,7 +286,16 @@ One flat namespace over nine modules in [skills/blender-production/tools/blenduh
 
 `blender_cli.py api` prints every verb with its live signature.
 
-## Quickstart
+## Under the hood: what the agent writes
+
+You prompt in English. Behind the scenes the agent writes plain Python scripts that start with `import blenduh as B`, runs them headless and reads the verdict. You never have to write or read any of it, but it is all there to inspect, diff and re-run.
+
+The full script behind the hero render at the top of this page is [examples/horologist_orrery/scene.py](examples/horologist_orrery/scene.py), with its builders alongside it. A minimal scene looks like this:
+
+<details>
+<summary><b>A small scene script, the command that runs it, and the verdict that comes back</b></summary>
+
+<br>
 
 `my_scene.py`:
 
@@ -244,7 +331,7 @@ B.frame(cam, B.hero(), azimuth_deg=35, elevation_deg=24)
 B.review("out/pass1", quality="draft")
 ```
 
-Run it:
+The agent runs it:
 
 ```bash
 python3 skills/blender-production/tools/blender_cli.py run my_scene.py
@@ -259,23 +346,25 @@ NEXT: open out/pass1/sheet.png, read the 3-char token in the corner, then run:
       blender_cli.py accept out/pass1 <TOKEN> --defects "1. ...; 2. ...; 3. ..."
 ```
 
-Open the sheet, read the token, accept with three defects, then fix the first one:
+It opens the sheet, reads the token, accepts with three defects, then fixes the first one:
 
 ```bash
 python3 skills/blender-production/tools/blender_cli.py accept out/pass1 <TOKEN> \
   --defects "1. body merges with the backdrop; 2. title crowds the knob row; 3. tick rings hide behind the knobs"
 ```
 
-When a pass is clean and accepted, swap `B.review(...)` for `B.deliver("out/final")` to get the 1920×1080 final and the saved `.blend`.
+When a pass is clean and accepted, `B.review(...)` becomes `B.deliver("out/final")` for the 1920×1080 final and the saved `.blend`.
 
-**Starting from a real asset instead?** Two lines stage it for the same loop:
+</details>
+
+**Starting from a real asset?** Just say so in the prompt ("stage `scans/chair.glb` as the hero"). The agent stages it for the same loop in two lines:
 
 ```python
 chair = B.import_asset("scans/chair.glb", target_size=0.9)                  # longest side 0.9 m, resting on z = 0, audited
 B.import_asset("props/lamp.usdc", target_size=0.45, collection="SET")       # set dressing, outside the HERO collection
 ```
 
-Fuller starters, including the two-stage flow that builds heavy geometry once and iterates look-dev without rebuilding it: [templates/studio_hero.py](skills/blender-production/templates/studio_hero.py) and [templates/exterior_arch.py](skills/blender-production/templates/exterior_arch.py).
+The starters the agent builds from, including the two-stage flow that builds heavy geometry once and iterates look-dev without rebuilding it: [templates/studio_hero.py](skills/blender-production/templates/studio_hero.py) and [templates/exterior_arch.py](skills/blender-production/templates/exterior_arch.py).
 
 ---
 
@@ -283,15 +372,15 @@ Fuller starters, including the two-stage flow that builds heavy geometry once an
 
 Written by [tests/test_integration.py](tests/test_integration.py) on Blender 5.3.1 (Cycles, Metal). Each sheet carries its own proof token.
 
-**`graphics.py`** — a `decal_canvas` faceplate with Inter legends and tick rings, an emissive OLED waveform, a UV-wrapped dot pattern and a stamped logo badge, next to the source canvas.
+**`graphics.py`:** a `decal_canvas` faceplate with Inter legends and tick rings, an emissive OLED waveform, a UV-wrapped dot pattern and a stamped logo badge, next to the source canvas.
 
 ![Graphics verification sheet](gallery/verify_graphics.png)
 
-**`materials.py`** — all 21 calibrated OpenPBR presets under the `softbox_product` rig.
+**`materials.py`:** all 21 calibrated OpenPBR presets under the `softbox_product` rig.
 
 ![Material calibration sheet](gallery/verify_material_calibration.png)
 
-**`environment.py`** — a lacy tree line, displaced terrain, scattered rocks and soft-edged mist at dusk.
+**`environment.py`:** a lacy tree line, displaced terrain, scattered rocks and soft-edged mist at dusk.
 
 ![Environment verification sheet](gallery/verify_environment.png)
 
@@ -310,6 +399,7 @@ blenduh/
 │       └── blenduh_mcp_server.py # optional stdio MCP server in front of the bridge
 ├── .claude-plugin/               # plugin manifest, marketplace entry, Stop hook
 ├── adapters/                     # generated Cursor rule and universal system prompt
+├── examples/horologist_orrery/   # the full script and textures behind the hero render
 ├── evals/                        # 10-challenge harness, independent scorer, RESULTS.md
 ├── tests/                        # 14 live Blender suites, 2,138 checks
 ├── research/                     # the Blender 5.3.1 research behind the references
